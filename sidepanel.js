@@ -956,8 +956,28 @@ async function handleIncomingAction(action, text, isPageContent = false) {
   const fullPrompt = GLOBAL_INSTRUCTIONS + action.prompt_template;
   const prompt = fullPrompt.replace(/\{\{text\}\}/g, text);
   
-  const actionLabel = isPageContent ? `${action.label} (page content)` : action.label;
-  addMessage('user', `[${actionLabel}]`);
+  let actionLabel = isPageContent ? `${action.label} (page content)` : action.label;
+  
+  // For custom instructions, show the actual instruction text instead of generic label
+  if (action.label === 'Ask about this' && action.prompt_template) {
+    const instruction = action.prompt_template
+      .replace(/\{\{text\}\}/g, '')
+      .replace(/\n+/g, ' ')
+      .trim();
+    if (instruction) {
+      actionLabel = instruction;
+    }
+  }
+  
+  // Build message with text excerpt preview (120 chars max)
+  const textPreview = text 
+    ? `"${text.substring(0, 120)}${text.length > 120 ? '...' : ''}"` 
+    : '';
+  const messageContent = textPreview 
+    ? `${actionLabel}: ${textPreview}` 
+    : `[${actionLabel}]`;
+  
+  addMessage('user', messageContent);
   
   const profile = getActiveProfile();
   if (!profile || !profile.apiKey) {
