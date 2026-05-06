@@ -7,7 +7,7 @@ let generatingInterval = null;
 // Listen for messages from background script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'REPLACE_TEXT') {
-    handleTextReplacement(message.newText)
+    handleTextReplacement(message.newText, message.originalText)
       .then(success => {
         hideGeneratingToast();
         sendResponse({ success });
@@ -44,57 +44,96 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // Handle text replacement
-async function handleTextReplacement(newText) {
+async function handleTextReplacement(newText, originalText) {
   const selection = window.getSelection();
   
-  if (!selection.rangeCount) {
-    throw new Error('No text selected');
-  }
-  
-  const range = selection.getRangeAt(0);
-  
-  // Try primary method: document.execCommand
-  // This works best with undo/redo stacks in most editors
-  try {
-    // Select the range again to ensure focus
-    selection.removeAllRanges();
-    selection.addRange(range);
+  // Only proceed with selection-based methods if we have an active selection
+  if (selection.rangeCount > 0) {
+    const range = selection.getRangeAt(0);
     
-    // Try execCommand
-    const success = document.execCommand('insertText', false, newText);
-    
-    if (success) {
-      console.log('[Kaguya Writer] Text replaced via execCommand');
-      showToast('Text replaced successfully!', 'success');
-      return true;
-    }
-  } catch (e) {
-    console.warn('[Kaguya Writer] execCommand failed:', e);
-  }
-  
-  // Fallback: Try to find and replace in active element
-  const activeElement = document.activeElement;
-  
-  if (activeElement && isEditableElement(activeElement)) {
+    // Try primary method: document.execCommand
     try {
-      if (replaceInEditableElement(activeElement, range, newText)) {
-        console.log('[Kaguya Writer] Text replaced in editable element');
-        showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
+      selection.removeAllRanges();
+      selection.addRange(range);
+      
+      const success = document.execCommand('insertText', false, newText);
+      
+      if (success) {
+        console.log('[Kaguya Writer] Text replaced via execCommand');
+        showToast('Text replaced successfully!', 'success');
         return true;
       }
     } catch (e) {
-      console.warn('[Kaguya Writer] Editable element replacement failed:', e);
+      console.warn('[Kaguya Writer] execCommand failed:', e);
+    }
+    
+    // Fallback: Try to find and replace in active element
+    const activeElement = document.activeElement;
+    
+    if (activeElement && isEditableElement(activeElement)) {
+      try {
+        if (replaceInEditableElement(activeElement, range, newText)) {
+          console.log('[Kaguya Writer] Text replaced in editable element');
+          showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
+          return true;
+        }
+      } catch (e) {
+        console.warn('[Kaguya Writer] Editable element replacement failed:', e);
+      }
     }
   }
   
-  // Final fallback: Copy to clipboard and show toast
+  // If selection was lost (e.g. side panel stole focus), search for original text in DOM
+  if (originalText) {
+    try {
+      // Search editable elements first
+      const editableElements = document.querySelectorAll('input, textarea, [contenteditable="true"]');
+      for (const el of editableElements) {
+        const text = el.value || el.textContent || '';
+        const idx = text.indexOf(originalText);
+        if (idx !== -1) {
+          if (el.value !== undefined) {
+            el.value = text.substring(0, idx) + newText + text.substring(idx + originalText.length);
+          } else {
+            el.textContent = text.substring(0, idx) + newText + text.substring(idx + originalText.length);
+          }
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          console.log('[Kaguya Writer] Text replaced via DOM search (editable)');
+          showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
+          return true;
+        }
+      }
+      
+      // Search all text nodes in the document
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+      let node;
+      while (node = walker.nextNode()) {
+        const text = node.textContent;
+        const idx = text.indexOf(originalText);
+        if (idx !== -1) {
+          const newNode = document.createTextNode(
+            text.substring(0, idx) + newText + text.substring(idx + originalText.length)
+          );
+          node.parentNode.replaceChild(newNode, node);
+          console.log('[Kaguya Writer] Text replaced via DOM search (text node)');
+          showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
+          return true;
+        }
+      }
+    } catch (e) {
+      console.warn('[Kaguya Writer] DOM search replacement failed:', e);
+    }
+  }
+  
+  // Fallback: Copy to clipboard and show toast
   try {
     await navigator.clipboard.writeText(newText);
-    showToast('Text copied! Paste with Ctrl+V to replace.', 'info', 5000);
+    showToast('Result copied! Paste with Ctrl+V to insert.', 'info', 5000);
     return true;
   } catch (e) {
     console.error('[Kaguya Writer] Clipboard fallback failed:', e);
-    throw new Error('Could not replace text. Please try again.');
+    showToast('Could not replace text. Please try again.', 'error', 5000);
+    return false;
   }
 }
 

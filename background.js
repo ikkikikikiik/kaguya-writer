@@ -143,6 +143,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   } else if (message.type === 'SIDE_PANEL_CLOSED') {
     sidePanelOpen = false;
     sendResponse({ received: true });
+  } else if (message.type === 'EXECUTE_EPHEMERAL_REWRITE') {
+    // Handle ephemeral rewrite action from custom instruction
+    handleRewriteMode(message.action, message.text, { id: message.tabId })
+      .then(() => sendResponse({ success: true }))
+      .catch(error => {
+        console.error('[Kaguya Writer] Ephemeral rewrite error:', error);
+        sendResponse({ success: false, error: error.message });
+      });
+    return true;
   }
   return true;
 });
@@ -162,12 +171,31 @@ async function buildContextMenus() {
     const createActions = visibleActions.filter(a => a.mode === 'create');
     
     // Create parent menu for page context (create mode only)
-    if (createActions.length > 0) {
+    if (createActions.length > 0 || true) {
       chrome.contextMenus.create({
         id: 'kaguya-writer-page',
         title: 'Kaguya Writer',
         contexts: ['page']
       });
+      
+      // Custom Instruction for page context
+      chrome.contextMenus.create({
+        id: 'page-custom-instruction',
+        parentId: 'kaguya-writer-page',
+        title: '✨ Custom Instruction...',
+        contexts: ['page']
+      });
+      
+      // Separator
+      if (createActions.length > 0) {
+        chrome.contextMenus.create({
+          id: 'sep-page-custom',
+          parentId: 'kaguya-writer-page',
+          title: '────────────',
+          contexts: ['page'],
+          enabled: false
+        });
+      }
       
       for (const action of createActions) {
         chrome.contextMenus.create({
@@ -180,11 +208,28 @@ async function buildContextMenus() {
     }
     
     // Create parent menu for text selection
-    if (rewriteActions.length > 0 || createActions.length > 0) {
+    if (rewriteActions.length > 0 || createActions.length > 0 || true) {
       chrome.contextMenus.create({
         id: 'kaguya-writer-selection',
         title: 'Kaguya Writer',
         contexts: ['selection']
+      });
+      
+      // Custom Instruction for selection context
+      chrome.contextMenus.create({
+        id: 'sel-custom-instruction',
+        parentId: 'kaguya-writer-selection',
+        title: '✨ Custom Instruction...',
+        contexts: ['selection']
+      });
+      
+      // Separator before saved scrolls
+      chrome.contextMenus.create({
+        id: 'sep-selection-custom',
+        parentId: 'kaguya-writer-selection',
+        title: '────────────',
+        contexts: ['selection'],
+        enabled: false
       });
       
       // Rewrite Actions (all actions with mode: 'rewrite')
@@ -258,6 +303,33 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'kaguya-writer-page' || 
       info.menuItemId === 'kaguya-writer-selection' ||
       info.menuItemId.startsWith('sep-')) {
+    return;
+  }
+  
+  // Handle Custom Instruction
+  if (info.menuItemId === 'sel-custom-instruction' || info.menuItemId === 'page-custom-instruction') {
+    const isPageContext = info.menuItemId === 'page-custom-instruction';
+    const selectedText = info.selectionText || '';
+    
+    // Open side panel immediately (synchronously) to preserve user gesture
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(error => {
+      console.error('[Kaguya Writer] Failed to open side panel:', error);
+    });
+    sidePanelOpen = true;
+    
+    // Send message to side panel to show custom instruction modal
+    setTimeout(() => {
+      chrome.runtime.sendMessage({
+        type: 'SHOW_CUSTOM_INSTRUCTION',
+        text: selectedText,
+        isPageContent: isPageContext,
+        tabId: tab.id,
+        url: tab.url
+      }).catch(error => {
+        console.error('[Kaguya Writer] Failed to send custom instruction message:', error);
+      });
+    }, 300);
+    
     return;
   }
   
@@ -451,14 +523,14 @@ async function handleRewriteMode(action, selectedText, tab) {
     await chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_END' }).catch(() => {});
     
     try {
-      await chrome.tabs.sendMessage(tab.id, { type: 'REPLACE_TEXT', newText: fullText });
+      await chrome.tabs.sendMessage(tab.id, { type: 'REPLACE_TEXT', newText: fullText, originalText: selectedText });
     } catch (err) {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         files: ['content.js']
       });
       await new Promise(r => setTimeout(r, 100));
-      await chrome.tabs.sendMessage(tab.id, { type: 'REPLACE_TEXT', newText: fullText });
+      await chrome.tabs.sendMessage(tab.id, { type: 'REPLACE_TEXT', newText: fullText, originalText: selectedText });
     }
   } catch (error) {
     console.error('[Kaguya Writer] Rewrite error:', error);

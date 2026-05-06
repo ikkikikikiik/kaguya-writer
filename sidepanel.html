@@ -321,6 +321,36 @@ Use {{text}} as a placeholder for the selected text."></textarea>
     </section>
   </div>
 
+  <!-- Custom Instruction Modal -->
+  <div id="customInstructionModal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Custom Instruction</h3>
+        <p class="modal-subtitle">One-time instruction without creating a scroll</p>
+      </div>
+      
+      <div class="modal-context">
+        <span id="modalContextIcon">📝</span>
+        <span id="modalContextText">Selected text</span>
+      </div>
+      
+      <div class="form-group">
+        <label for="customInstructionInput">Your Instruction</label>
+        <textarea id="customInstructionInput" rows="4" placeholder="e.g., Translate to Japanese, Make it sound like Shakespeare, Convert to bullet points..."></textarea>
+      </div>
+      
+      <div class="modal-actions">
+        <button id="cancelCustomInstruction" class="btn btn-secondary">Cancel</button>
+        <button id="submitCustomInstruction" class="btn btn-primary">
+          <span id="submitBtnText">Ask</span>
+          <span id="submitBtnSpinner" class="btn-spinner hidden"></span>
+        </button>
+      </div>
+      
+      <div id="customInstructionStatus" class="status"></div>
+    </div>
+  </div>
+
   <script src="marked.min.js"></script>
   <script src="pdf.min.js"></script>
   <script src="sidepanel.js"></script>

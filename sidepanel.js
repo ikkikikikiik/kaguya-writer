@@ -217,7 +217,18 @@ const elements = {
   deleteScrollEdit: document.getElementById('deleteScrollEdit'),
   editSmartRewriteBtn: document.getElementById('editSmartRewriteBtn'),
   resetScrolls: document.getElementById('resetScrolls'),
-  tagFilter: document.getElementById('tagFilter')
+  tagFilter: document.getElementById('tagFilter'),
+  
+  // Custom Instruction Modal
+  customInstructionModal: document.getElementById('customInstructionModal'),
+  customInstructionInput: document.getElementById('customInstructionInput'),
+  cancelCustomInstruction: document.getElementById('cancelCustomInstruction'),
+  submitCustomInstruction: document.getElementById('submitCustomInstruction'),
+  submitBtnText: document.getElementById('submitBtnText'),
+  submitBtnSpinner: document.getElementById('submitBtnSpinner'),
+  customInstructionStatus: document.getElementById('customInstructionStatus'),
+  modalContextIcon: document.getElementById('modalContextIcon'),
+  modalContextText: document.getElementById('modalContextText')
 };
 
 // State
@@ -329,6 +340,31 @@ function setupEventListeners() {
   elements.scrollPrompt.addEventListener('input', () => clearFieldError(elements.scrollPrompt));
   elements.editScrollName.addEventListener('input', () => clearFieldError(elements.editScrollName));
   elements.editScrollPrompt.addEventListener('input', () => clearFieldError(elements.editScrollPrompt));
+  
+  // Custom Instruction Modal
+  elements.cancelCustomInstruction.addEventListener('click', hideCustomInstructionModal);
+  elements.submitCustomInstruction.addEventListener('click', handleCustomInstructionSubmit);
+  
+  // Submit on Ctrl/Cmd+Enter
+  elements.customInstructionInput.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      handleCustomInstructionSubmit();
+    }
+  });
+  
+  // Close modal on Escape key
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !elements.customInstructionModal.classList.contains('hidden')) {
+      hideCustomInstructionModal();
+    }
+  });
+  
+  // Close modal when clicking overlay
+  elements.customInstructionModal.addEventListener('click', (e) => {
+    if (e.target === elements.customInstructionModal) {
+      hideCustomInstructionModal();
+    }
+  });
 }
 
 // Clear field error helper
@@ -1934,6 +1970,104 @@ Rewritten prompt (output ONLY the rewritten prompt, nothing else):`;
   return rewrittenPrompt;
 }
 
+// ==================== CUSTOM INSTRUCTION MODAL ====================
+
+let customInstructionState = {
+  text: '',
+  isPageContent: false,
+  tabId: null
+};
+
+function showCustomInstructionModal(text, isPageContent, tabId) {
+  customInstructionState = { text, isPageContent, tabId };
+  
+  // Update context display
+  if (isPageContent) {
+    elements.modalContextIcon.textContent = '🌐';
+    elements.modalContextText.textContent = 'Page content';
+  } else if (text) {
+    elements.modalContextIcon.textContent = '📝';
+    const preview = text.length > 50 ? text.substring(0, 50) + '...' : text;
+    elements.modalContextText.textContent = `Selected: "${preview}"`;
+  } else {
+    elements.modalContextIcon.textContent = '💬';
+    elements.modalContextText.textContent = 'No text selected';
+  }
+  
+  // Reset form
+  elements.customInstructionInput.value = '';
+  elements.customInstructionStatus.textContent = '';
+  elements.customInstructionStatus.className = 'status';
+  
+  // Show modal
+  elements.customInstructionModal.classList.remove('hidden');
+  elements.customInstructionInput.focus();
+}
+
+function hideCustomInstructionModal() {
+  elements.customInstructionModal.classList.add('hidden');
+  elements.customInstructionInput.value = '';
+  elements.customInstructionStatus.textContent = '';
+  elements.submitBtnText.textContent = 'Ask';
+  elements.submitBtnSpinner.classList.add('hidden');
+  elements.submitCustomInstruction.disabled = false;
+}
+
+async function handleCustomInstructionSubmit() {
+  const instruction = elements.customInstructionInput.value.trim();
+  
+  if (!instruction) {
+    showStatus(elements.customInstructionStatus, 'Please enter an instruction', 'error');
+    return;
+  }
+  
+  // Get profile for formatting
+  const profile = getActiveProfile();
+  if (!profile || !profile.apiKey) {
+    showStatus(elements.customInstructionStatus, 'Please configure API key in Settings', 'error');
+    return;
+  }
+  
+  // Show loading state
+  elements.submitCustomInstruction.disabled = true;
+  elements.submitBtnText.textContent = 'Formatting...';
+  elements.submitBtnSpinner.classList.remove('hidden');
+  showStatus(elements.customInstructionStatus, 'Formatting with Shoin...', 'loading');
+  
+  try {
+    // Format the instruction using Shoin auto formatter
+    let formattedPrompt = await rewriteExistingPrompt(instruction, profile);
+    
+    // Ensure {{text}} placeholder exists
+    if (!formattedPrompt.includes('{{text}}')) {
+      formattedPrompt += '\n\n{{text}}';
+    }
+    
+    // Create ephemeral action (always create mode — chat)
+    const ephemeralAction = {
+      id: 'ephemeral-' + Date.now(),
+      label: 'Ask about this',
+      prompt_template: formattedPrompt,
+      mode: 'create',
+      category: 'custom',
+      createdAt: Date.now(),
+      tags: ['custom', 'ephemeral']
+    };
+    
+    hideCustomInstructionModal();
+    
+    // Always handle as create mode — send to chat
+    const text = customInstructionState.text || '';
+    handleIncomingAction(ephemeralAction, text, customInstructionState.isPageContent);
+  } catch (error) {
+    console.error('[Kaguya Writer] Custom instruction error:', error);
+    showStatus(elements.customInstructionStatus, 'Formatting failed: ' + error.message, 'error');
+    elements.submitCustomInstruction.disabled = false;
+    elements.submitBtnText.textContent = 'Ask';
+    elements.submitBtnSpinner.classList.add('hidden');
+  }
+}
+
 // ==================== MESSAGE HANDLER ====================
 
 // Setup message listener for communication with background
@@ -1947,6 +2081,10 @@ function setupMessageListener() {
           
         case 'ACTION_REWRITE':
           handleIncomingAction(message.action, message.text, false);
+          break;
+          
+        case 'SHOW_CUSTOM_INSTRUCTION':
+          showCustomInstructionModal(message.text, message.isPageContent, message.tabId);
           break;
           
         case 'STREAM_ERROR':
