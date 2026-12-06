@@ -1,612 +1,365 @@
 // Kaguya Writer - Background Service Worker
 
-// Global instructions applied to all actions
-const GLOBAL_INSTRUCTIONS = `CRITICAL INSTRUCTIONS:
-- Output ONLY the result, with no introduction or explanation
-- NO "Here is" or "Here are" phrases
-- NO multiple versions - provide ONE result only
-- NO questions at the end
-- NO formatting markers like ** or > unless necessary for the output
-- PRESERVE the original language of the input text, detecting nuances and generating output in the same language variant
+importScripts('shared.js');
 
-`;
+const {
+  cloneDefaultActions,
+  backfillDefaultActionMetadata,
+  migrateLegacyStorage,
+  applyPromptTemplate,
+  isProfileConfigured,
+  streamOpenAIChat,
+  buildMenuItemId,
+  parseMenuItemId
+} = globalThis.KaguyaShared;
 
-// Default actions
-const DEFAULT_ACTIONS = [
-  // Quick Actions (Create mode)
-  { id: 'summarize', label: 'Summarize', prompt_template: 'Summarize the following text concisely.\n\n{{text}}', mode: 'create', category: 'quick' },
-  { id: 'explain', label: 'Explain', prompt_template: 'Explain the following text in simple terms.\n\n{{text}}', mode: 'create', category: 'quick' },
-  
-  // Rewrite Actions
-  { id: 'paraphrase', label: 'Paraphrase', prompt_template: 'Paraphrase the following text using different words while keeping the same meaning.\n\n{{text}}', mode: 'rewrite', category: 'rewrite' },
-  { id: 'improve', label: 'Improve', prompt_template: 'Improve the following text by fixing grammar, clarity, and flow.\n\n{{text}}', mode: 'rewrite', category: 'rewrite' },
-  
-  // Change Tone
-  { id: 'tone-academic', label: 'Academic', prompt_template: 'Rewrite the following text in an academic tone.\n\n{{text}}', mode: 'rewrite', category: 'tone' },
-  { id: 'tone-professional', label: 'Professional', prompt_template: 'Rewrite the following text in a professional tone.\n\n{{text}}', mode: 'rewrite', category: 'tone' },
-  { id: 'tone-persuasive', label: 'Persuasive', prompt_template: 'Rewrite the following text to be more persuasive and compelling.\n\n{{text}}', mode: 'rewrite', category: 'tone' },
-  { id: 'tone-casual', label: 'Casual', prompt_template: 'Rewrite the following text in a casual, conversational tone.\n\n{{text}}', mode: 'rewrite', category: 'tone' },
-  { id: 'tone-funny', label: 'Funny', prompt_template: 'Rewrite the following text to be humorous and entertaining.\n\n{{text}}', mode: 'rewrite', category: 'tone' },
-  
-  // Change Length
-  { id: 'length-shorter', label: 'Make shorter', prompt_template: 'Rewrite the following text to be more concise and shorter.\n\n{{text}}', mode: 'rewrite', category: 'length' },
-  { id: 'length-longer', label: 'Make longer', prompt_template: 'Expand the following text with more detail and depth.\n\n{{text}}', mode: 'rewrite', category: 'length' },
-  
-  // Create Actions
-  { id: 'tagline', label: 'Tagline', prompt_template: 'Generate a catchy tagline based on the following text.\n\n{{text}}', mode: 'create', category: 'create' },
-  { id: 'social-media', label: 'Social media post', prompt_template: 'Create a social media post based on the following text.\n\n{{text}}', mode: 'create', category: 'create' }
-];
+let actionsCache;
+let actionsRevision = 0;
+let menuBuildInProgress;
+let menuBuildPending = false;
 
-// Default profile
-const DEFAULT_PROFILE = {
-  id: 'default',
-  name: 'OpenAI',
-  apiUrl: 'https://api.openai.com/v1/chat/completions',
-  apiKey: '',
-  model: 'gpt-4o'
-};
+const PANEL_MESSAGE_TTL = 15000;
+const PANEL_QUEUE_KEY = 'pendingPanelMessages';
+let pendingPanelMessages = [];
+let mirroredDeliveryIds = new Set();
+let panelQueueLoaded = false;
+let panelQueueOperation = Promise.resolve();
+let panelExpiryTimer;
 
-// Track side panel status
-let sidePanelOpen = false;
-
-// Cache for quick access
-let actionsCache = null;
-
-// Initialize extension
-chrome.runtime.onInstalled.addListener(async () => {
-  console.log('[Kaguya Writer] Extension installed');
-  await initializeStorage();
-  await buildContextMenus();
-  await refreshCache();
+chrome.runtime.onInstalled.addListener(() => {
+  initializeStorage().then(buildContextMenus).catch(console.error);
 });
 
-// Also run on service worker startup (for reloads)
-chrome.runtime.onStartup.addListener(async () => {
-  console.log('[Kaguya Writer] Extension started');
-  await refreshCache();
-  await buildContextMenus();
+chrome.runtime.onStartup.addListener(() => {
+  refreshCache().then(buildContextMenus).catch(console.error);
 });
 
-// Refresh cache when storage changes
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'local') {
-    if (changes.actions) {
-      actionsCache = changes.actions.newValue;
-      buildContextMenus();
-    }
+  if (namespace === 'local' && changes.actions) {
+    actionsRevision++;
+    actionsCache = changes.actions.newValue ?? cloneDefaultActions();
+    buildContextMenus().catch(console.error);
   }
 });
 
-// Ensure cache is fresh before handling clicks
-// Service workers can be terminated/restarted at any time
-async function ensureCacheLoaded() {
-  if (!actionsCache) {
-    await refreshCache();
-  }
-  return actionsCache || DEFAULT_ACTIONS;
-}
-
-// Force fresh cache refresh from storage - use when handling user actions
-async function getFreshActions() {
-  await refreshCache();
-  return actionsCache || DEFAULT_ACTIONS;
-}
-
-// Refresh cache from storage
 async function refreshCache() {
-  const result = await chrome.storage.local.get(['actions']);
-  actionsCache = result.actions || DEFAULT_ACTIONS;
+  const revision = actionsRevision;
+  const { actions } = await chrome.storage.local.get('actions');
+  if (actionsRevision === revision) actionsCache = actions ?? cloneDefaultActions();
+  return actionsCache;
 }
 
-// Initialize storage with defaults
 async function initializeStorage() {
-  const result = await chrome.storage.local.get(['profiles', 'actions', 'settings']);
-  
-  if (!result.actions) {
-    await chrome.storage.local.set({ actions: DEFAULT_ACTIONS });
+  const result = await chrome.storage.local.get(['profiles', 'activeProfileId', 'actions', 'settings']);
+  const updates = {};
+  if (result.actions == null) {
+    updates.actions = cloneDefaultActions();
+  } else {
+    const { actions, changed } = backfillDefaultActionMetadata(result.actions);
+    if (changed) updates.actions = actions;
   }
-  
-  if (!result.profiles || result.profiles.length === 0) {
-    const defaultProfile = { ...DEFAULT_PROFILE, id: 'profile-' + Date.now() };
-    await chrome.storage.local.set({ 
-      profiles: [defaultProfile],
-      activeProfileId: defaultProfile.id,
-      settings: defaultProfile
+
+  const migrated = migrateLegacyStorage(result);
+  if (migrated !== result) {
+    const { profiles, activeProfileId, settings } = migrated;
+    Object.assign(updates, { profiles, activeProfileId, settings });
+  }
+  if (Object.keys(updates).length) await chrome.storage.local.set(updates);
+  await refreshCache();
+}
+
+function buildContextMenus() {
+  menuBuildPending = true;
+  if (!menuBuildInProgress) {
+    menuBuildInProgress = (async () => {
+      try {
+        do {
+          menuBuildPending = false;
+          try {
+            await rebuildContextMenus();
+          } catch (error) {
+            if (!menuBuildPending) throw error;
+            console.error('[Kaguya Writer] Retrying context menu build:', error);
+          }
+        } while (menuBuildPending);
+      } finally {
+        menuBuildInProgress = null;
+      }
+    })();
+  }
+  return menuBuildInProgress;
+}
+
+function createContextMenu(properties) {
+  return new Promise((resolve, reject) => {
+    chrome.contextMenus.create(properties, () => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve();
     });
-  } else if (result.settings && !result.profiles) {
-    const migratedProfile = {
-      id: 'profile-' + Date.now(),
-      name: 'Migrated Profile',
-      apiUrl: result.settings.customUrl || result.settings.apiUrl || 'https://api.openai.com/v1/chat/completions',
-      apiKey: result.settings.apiKey || '',
-      model: result.settings.model || 'gpt-4o'
-    };
-    await chrome.storage.local.set({
-      profiles: [migratedProfile],
-      activeProfileId: migratedProfile.id,
-      settings: migratedProfile
+  });
+}
+
+async function rebuildContextMenus() {
+  const actions = actionsCache ?? await refreshCache();
+  const visibleActions = actions.filter(action => !action.hidden);
+  const rewriteActions = visibleActions.filter(action => action.mode === 'rewrite');
+  const createActions = visibleActions.filter(action => action.mode === 'create');
+
+  await chrome.contextMenus.removeAll();
+
+  const pageMenu = { parentId: 'kaguya-writer-page', contexts: ['page'] };
+  await createContextMenu({ id: pageMenu.parentId, title: 'Kaguya Writer', contexts: pageMenu.contexts });
+  await createContextMenu({ ...pageMenu, id: 'page-custom-instruction', title: '✨ Custom Instruction...' });
+  if (createActions.length) {
+    await createContextMenu({ ...pageMenu, id: 'sep-page-custom', type: 'separator' });
+  }
+  for (const action of createActions) {
+    await createContextMenu({
+      ...pageMenu,
+      id: buildMenuItemId('page', 'create', action.id),
+      title: action.label
+    });
+  }
+
+  const selectionMenu = { parentId: 'kaguya-writer-selection', contexts: ['selection'] };
+  await createContextMenu({ id: selectionMenu.parentId, title: 'Kaguya Writer', contexts: selectionMenu.contexts });
+  await createContextMenu({ ...selectionMenu, id: 'sel-custom-instruction', title: '✨ Custom Instruction...' });
+  if (rewriteActions.length || createActions.length) {
+    await createContextMenu({ ...selectionMenu, id: 'sep-selection-custom', type: 'separator' });
+  }
+  for (const action of rewriteActions) {
+    await createContextMenu({
+      ...selectionMenu,
+      id: buildMenuItemId('sel', action.mode, action.id),
+      title: action.label
+    });
+  }
+  if (rewriteActions.length && createActions.length) {
+    await createContextMenu({ ...selectionMenu, id: 'sep-mode', type: 'separator' });
+  }
+  for (const action of createActions) {
+    await createContextMenu({
+      ...selectionMenu,
+      id: buildMenuItemId('sel', action.mode, action.id),
+      title: action.label
     });
   }
 }
 
-// Handle messages from sidepanel
+// Serialize queue reads and acknowledgments so only one panel can claim a delivery.
+function accessPanelQueue(operation, acknowledgedId) {
+  const result = panelQueueOperation.then(async () => {
+    if (!panelQueueLoaded) {
+      panelQueueLoaded = true;
+      try {
+        const stored = await chrome.storage.session?.get(PANEL_QUEUE_KEY);
+        pendingPanelMessages = stored?.[PANEL_QUEUE_KEY] ?? [];
+        mirroredDeliveryIds = new Set(pendingPanelMessages.map(message => message.deliveryId));
+      } catch (error) {
+        console.warn('[Kaguya Writer] Could not restore pending panel messages:', error);
+      }
+    }
+
+    const previous = pendingPanelMessages;
+    const now = Date.now();
+    if (previous.some(message => message.expiresAt <= now)) {
+      pendingPanelMessages = previous.filter(message => message.expiresAt > now);
+    }
+    const response = operation();
+    if (previous !== pendingPanelMessages && chrome.storage.session) {
+      try {
+        await chrome.storage.session.set({ [PANEL_QUEUE_KEY]: pendingPanelMessages });
+        mirroredDeliveryIds = new Set(pendingPanelMessages.map(message => message.deliveryId));
+      } catch (error) {
+        if (response?.received && mirroredDeliveryIds.has(acknowledgedId)) {
+          pendingPanelMessages = previous;
+          throw error;
+        }
+        console.warn('[Kaguya Writer] Could not persist pending panel messages:', error);
+      }
+    }
+
+    clearTimeout(panelExpiryTimer);
+    if (pendingPanelMessages.length) {
+      const nextExpiry = Math.min(...pendingPanelMessages.map(message => message.expiresAt));
+      panelExpiryTimer = setTimeout(() => accessPanelQueue(() => {}).catch(console.error),
+        Math.max(0, nextExpiry - Date.now()));
+    }
+    return response;
+  });
+  panelQueueOperation = result.catch(() => {});
+  return result;
+}
+
+async function deliverToSidePanel(windowId, message) {
+  const delivery = {
+    ...message,
+    windowId,
+    deliveryId: crypto.randomUUID(),
+    expiresAt: Date.now() + PANEL_MESSAGE_TTL
+  };
+  await accessPanelQueue(() => {
+    pendingPanelMessages = [...pendingPanelMessages, delivery];
+  });
+  // A newly opened panel may still be loading. Its readiness request can claim the queued message.
+  await chrome.runtime.sendMessage(delivery).catch(() => {});
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === 'REFRESH_MENUS') {
-    refreshCache().then(() => {
-      buildContextMenus();
-      sendResponse({ success: true });
-    });
-    return true;
-  } else if (message.type === 'SIDE_PANEL_OPEN') {
-    sidePanelOpen = true;
-    sendResponse({ received: true });
-  } else if (message.type === 'SIDE_PANEL_CLOSED') {
-    sidePanelOpen = false;
-    sendResponse({ received: true });
-  } else if (message.type === 'EXECUTE_EPHEMERAL_REWRITE') {
-    // Handle ephemeral rewrite action from custom instruction
-    handleRewriteMode(message.action, message.text, { id: message.tabId })
-      .then(() => sendResponse({ success: true }))
-      .catch(error => {
-        console.error('[Kaguya Writer] Ephemeral rewrite error:', error);
-        sendResponse({ success: false, error: error.message });
-      });
-    return true;
+  let response;
+  switch (message.type) {
+    case 'REFRESH_MENUS':
+      response = refreshCache().then(buildContextMenus).then(() => ({ success: true }));
+      break;
+    case 'SIDE_PANEL_READY':
+    case 'GET_PENDING_PANEL_MESSAGE':
+      response = accessPanelQueue(() => ({
+        pendingMessage: pendingPanelMessages.find(item => item.windowId === message.windowId) ?? null
+      }));
+      break;
+    case 'ACK_PANEL_MESSAGE':
+      response = accessPanelQueue(() => {
+        const delivery = pendingPanelMessages.find(item =>
+          item.deliveryId === message.deliveryId && item.windowId === message.windowId);
+        if (delivery) pendingPanelMessages = pendingPanelMessages.filter(item => item !== delivery);
+        return { received: Boolean(delivery) };
+      }, message.deliveryId);
+      break;
+    case 'EXTRACT_PAGE_CONTENT':
+      response = extractTabPageContent(message.tabId);
+      break;
+    default:
+      return;
   }
+
+  response.then(sendResponse).catch(error => sendResponse({ success: false, error: error.message }));
   return true;
 });
 
-// Build context menus - flat structure with single separator by mode
-async function buildContextMenus() {
-  try {
-    await chrome.contextMenus.removeAll();
-    
-    // Ensure cache is loaded before building menus
-    const actions = await ensureCacheLoaded();
-    // Filter out hidden actions from context menu
-    const visibleActions = actions.filter(a => !a.hidden);
-    
-    // Group by mode (for selection context)
-    const rewriteActions = visibleActions.filter(a => a.mode === 'rewrite');
-    const createActions = visibleActions.filter(a => a.mode === 'create');
-    
-    // Create parent menu for page context (create mode only)
-    if (createActions.length > 0 || true) {
-      chrome.contextMenus.create({
-        id: 'kaguya-writer-page',
-        title: 'Kaguya Writer',
-        contexts: ['page']
-      });
-      
-      // Custom Instruction for page context
-      chrome.contextMenus.create({
-        id: 'page-custom-instruction',
-        parentId: 'kaguya-writer-page',
-        title: '✨ Custom Instruction...',
-        contexts: ['page']
-      });
-      
-      // Separator
-      if (createActions.length > 0) {
-        chrome.contextMenus.create({
-          id: 'sep-page-custom',
-          parentId: 'kaguya-writer-page',
-          title: '────────────',
-          contexts: ['page'],
-          enabled: false
-        });
-      }
-      
-      for (const action of createActions) {
-        chrome.contextMenus.create({
-          id: `page-${action.id}`,
-          parentId: 'kaguya-writer-page',
-          title: action.label,
-          contexts: ['page']
-        });
-      }
-    }
-    
-    // Create parent menu for text selection
-    if (rewriteActions.length > 0 || createActions.length > 0 || true) {
-      chrome.contextMenus.create({
-        id: 'kaguya-writer-selection',
-        title: 'Kaguya Writer',
-        contexts: ['selection']
-      });
-      
-      // Custom Instruction for selection context
-      chrome.contextMenus.create({
-        id: 'sel-custom-instruction',
-        parentId: 'kaguya-writer-selection',
-        title: '✨ Custom Instruction...',
-        contexts: ['selection']
-      });
-      
-      // Separator before saved scrolls
-      chrome.contextMenus.create({
-        id: 'sep-selection-custom',
-        parentId: 'kaguya-writer-selection',
-        title: '────────────',
-        contexts: ['selection'],
-        enabled: false
-      });
-      
-      // Rewrite Actions (all actions with mode: 'rewrite')
-      for (const action of rewriteActions) {
-        chrome.contextMenus.create({
-          id: `sel-${action.id}`,
-          parentId: 'kaguya-writer-selection',
-          title: action.label,
-          contexts: ['selection']
-        });
-      }
-      
-      // Single separator between rewrite and create modes
-      if (rewriteActions.length > 0 && createActions.length > 0) {
-        chrome.contextMenus.create({
-          id: 'sep-mode',
-          parentId: 'kaguya-writer-selection',
-          title: '────────────',
-          contexts: ['selection'],
-          enabled: false
-        });
-      }
-      
-      // Create Actions (all actions with mode: 'create')
-      for (const action of createActions) {
-        chrome.contextMenus.create({
-          id: `sel-${action.id}`,
-          parentId: 'kaguya-writer-selection',
-          title: action.label,
-          contexts: ['selection']
-        });
-      }
-    }
-    
-    console.log('[Kaguya Writer] Context menus built - flat structure');
-  } catch (error) {
-    console.error('[Kaguya Writer] Error building context menus:', error);
-  }
-}
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const parsed = parseMenuItemId(info.menuItemId);
+  const customInstruction = ['sel-custom-instruction', 'page-custom-instruction'].includes(info.menuItemId);
+  if ((!parsed && !customInstruction) || tab?.id == null) return;
 
-// Get active profile from storage
-async function getActiveProfile() {
-  const result = await chrome.storage.local.get(['profiles', 'activeProfileId', 'settings']);
-  
-  if (result.profiles && result.profiles.length > 0) {
-    const activeId = result.activeProfileId || result.profiles[0].id;
-    return result.profiles.find(p => p.id === activeId) || result.profiles[0];
-  }
-  
-  if (result.settings && result.settings.apiUrl) {
-    return result.settings;
-  }
-  
-  return DEFAULT_PROFILE;
-}
+  // Open within the click gesture, including after a cold worker start.
+  const panelOpened = customInstruction || parsed.mode === 'create'
+    ? chrome.sidePanel.open({ windowId: tab.windowId })
+    : null;
+  handleContextMenuClick(info, tab, parsed, customInstruction, panelOpened).catch(console.error);
+});
 
-// Known create mode action IDs (default actions for immediate side panel open before async)
-const CREATE_MODE_IDS = new Set([
-  'summarize', 'explain', 'tagline', 'social-media'
-]);
+async function handleContextMenuClick(info, tab, parsed, customInstruction, panelOpened) {
+  if (panelOpened) await panelOpened;
 
-// Known rewrite mode action IDs (default actions for immediate side panel open before async)
-const REWRITE_MODE_IDS = new Set([
-  'paraphrase', 'improve', 'tone-academic', 'tone-professional', 
-  'tone-persuasive', 'tone-casual', 'tone-funny', 
-  'length-shorter', 'length-longer'
-]);
-
-// Handle context menu clicks
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === 'kaguya-writer-page' || 
-      info.menuItemId === 'kaguya-writer-selection' ||
-      info.menuItemId.startsWith('sep-')) {
-    return;
-  }
-  
-  // Handle Custom Instruction
-  if (info.menuItemId === 'sel-custom-instruction' || info.menuItemId === 'page-custom-instruction') {
-    const isPageContext = info.menuItemId === 'page-custom-instruction';
-    const selectedText = info.selectionText || '';
-    
-    // Open side panel immediately (synchronously) to preserve user gesture
-    chrome.sidePanel.open({ windowId: tab.windowId }).catch(error => {
-      console.error('[Kaguya Writer] Failed to open side panel:', error);
+  const text = info.selectionText || '';
+  if (customInstruction) {
+    await deliverToSidePanel(tab.windowId, {
+      type: 'SHOW_CUSTOM_INSTRUCTION',
+      text,
+      isPageContent: info.menuItemId === 'page-custom-instruction',
+      tabId: tab.id
     });
-    sidePanelOpen = true;
-    
-    // Send message to side panel to show custom instruction modal
-    setTimeout(() => {
-      chrome.runtime.sendMessage({
-        type: 'SHOW_CUSTOM_INSTRUCTION',
-        text: selectedText,
-        isPageContent: isPageContext,
-        tabId: tab.id,
-        url: tab.url
-      }).catch(error => {
-        console.error('[Kaguya Writer] Failed to send custom instruction message:', error);
-      });
-    }, 300);
-    
     return;
   }
-  
-  // IMPORTANT: For create mode, we must open the side panel IMMEDIATELY 
-  // before any async operations to preserve the user gesture context
-  // https://stackoverflow.com/questions/77213045/error-sidepanel-open-may-only-be-called-in-response-to-a-user-gesture-re
-  
-  // Get the action ID synchronously
-  let actionId = info.menuItemId;
-  if (actionId.startsWith('page-')) {
-    actionId = actionId.replace('page-', '');
-  } else if (actionId.startsWith('sel-')) {
-    actionId = actionId.replace('sel-', '');
-  }
-  
-  // First, check the cache synchronously to determine the action mode
-  // This is necessary because we need to decide whether to open the side panel
-  // BEFORE any async operations (to preserve user gesture context)
-  let isCreateMode = null; // null = unknown, will need to check storage
-  
-  // Check cache first for known default actions
-  if (CREATE_MODE_IDS.has(actionId)) {
-    isCreateMode = true;
-  } else if (REWRITE_MODE_IDS.has(actionId)) {
-    isCreateMode = false;
-  } else if (actionsCache) {
-    // Check the cache for custom scrolls (action-*, scroll-*)
-    const cachedAction = actionsCache.find(a => a.id === actionId);
-    if (cachedAction) {
-      isCreateMode = cachedAction.mode === 'create';
-    }
-  }
-  
-  // If still unknown, make an educated guess based on ID patterns
-  // Custom scrolls default to create mode for safety (old behavior)
-  // But we'll correct this after checking storage
-  let guessedCreateMode = isCreateMode;
-  if (guessedCreateMode === null) {
-    // Unknown action ID - could be a newly created custom scroll not in cache yet
-    // Default to NOT opening side panel for unknown IDs (safer for rewrite mode)
-    // We'll open it later if needed after checking storage
-    guessedCreateMode = false;
-  }
-  
-  // For create mode, open side panel IMMEDIATELY before any async work
-  let sidePanelPromise = null;
-  if (isCreateMode === true || (isCreateMode === null && guessedCreateMode)) {
-    // This MUST be called synchronously before any await
-    sidePanelPromise = chrome.sidePanel.open({ windowId: tab.windowId });
-  }
-  
-  // Now we can do async work
-  // IMPORTANT: Always get fresh actions from storage to avoid executing stale/wrong action
-  const actions = await getFreshActions();
-  
-  const action = actions.find(a => a.id === actionId);
-  
+
+  const actions = await refreshCache();
+  const action = actions.find(item => item.id === parsed.actionId && item.mode === parsed.mode && !item.hidden);
   if (!action) {
-    console.error('[Kaguya Writer] Action not found:', actionId, 'from', info.menuItemId);
-    await refreshCache();
     await buildContextMenus();
     return;
   }
-  
-  let selectedText = info.selectionText || '';
-  
-  if (action.mode === 'create') {
-    // Open side panel if not already opened
-    if (!sidePanelPromise) {
-      try {
-        await chrome.sidePanel.open({ windowId: tab.windowId });
-        sidePanelOpen = true;
-      } catch (error) {
-        console.error('[Kaguya Writer] Failed to open side panel:', error);
-        return;
-      }
-    } else {
-      try {
-        await sidePanelPromise;
-        sidePanelOpen = true;
-      } catch (error) {
-        console.error('[Kaguya Writer] Failed to open side panel:', error);
-        return;
-      }
-    }
-    
-    if (selectedText && info.menuItemId.startsWith('sel-')) {
-      sendActionToSidePanel(action, selectedText, false);
-    } else {
-      handleCreateModeWithPageContent(action, tab);
-    }
-  } else if (action.mode === 'rewrite') {
-    if (!selectedText) {
-      console.error('[Kaguya Writer] Rewrite mode requires text selection');
-      return;
-    }
-    handleRewriteMode(action, selectedText, tab);
-  }
-});
 
-// Send action to side panel for processing
-function sendActionToSidePanel(action, text, isPageContent) {
-  setTimeout(() => {
-    chrome.runtime.sendMessage({
-      type: 'ACTION_CREATE',
-      action: action,
-      text: text,
-      isPageContent: isPageContent
-    }).catch(error => {
-      console.error('[Kaguya Writer] Failed to send action:', error);
+  if (parsed.mode === 'rewrite') {
+    if (text) await handleRewriteMode(action, text, tab.id, info.frameId);
+  } else if (parsed.context === 'page') {
+    await handleCreateModeWithPageContent(action, tab);
+  } else {
+    await deliverToSidePanel(tab.windowId, { type: 'ACTION_CREATE', action, text, isPageContent: false });
+  }
+}
+
+async function sendToContentScript(tabId, message, frameId = 0) {
+  const options = { frameId };
+  try {
+    return await chrome.tabs.sendMessage(tabId, message, options);
+  } catch {
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [frameId] },
+      files: ['content.js']
     });
-  }, 300);
+    return chrome.tabs.sendMessage(tabId, message, options);
+  }
 }
 
-// Handle create mode with page content
+async function extractTabPageContent(tabId) {
+  if (tabId == null) throw new Error('No tab was available to read.');
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) throw new Error('The tab is no longer available.');
+
+  const url = tab.url || '';
+  if (/^(chrome|chrome-extension|edge|about|devtools|view-source):/i.test(url) ||
+      /^https?:\/\/(webstore\.chrome\.google\.com(?:[/:?#]|$)|chrome\.google\.com\/webstore(?:[/?#]|$))/i.test(url)) {
+    throw new Error('This browser page is restricted. Open a regular webpage to extract its text.');
+  }
+
+  let extracted;
+  try {
+    extracted = await sendToContentScript(tabId, { type: 'GET_PAGE_CONTENT' });
+  } catch {
+    throw new Error('Cannot read this page. Open a webpage the extension can access, or select text instead.');
+  }
+  if (!extracted?.success) throw new Error(extracted?.error || 'Could not read this page.');
+  if (!extracted.content?.trim()) throw new Error('No readable text was found. Try selecting text instead.');
+  return extracted;
+}
+
 async function handleCreateModeWithPageContent(action, tab) {
+  let message;
   try {
-    let pageContent = '';
-    try {
-      const response = await chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTENT' });
-      pageContent = response.content;
-    } catch (e) {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['content.js']
-      });
-      await new Promise(r => setTimeout(r, 100));
-      const response = await chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTENT' });
-      pageContent = response.content;
-    }
-    
-    if (!pageContent || pageContent.trim().length === 0) {
-      chrome.runtime.sendMessage({
-        type: 'STREAM_ERROR',
-        error: 'Could not extract page content. Try selecting text instead.'
-      }).catch(() => {});
-      return;
-    }
-    
-    sendActionToSidePanel(action, pageContent, true);
+    const { content } = await extractTabPageContent(tab.id);
+    message = { type: 'ACTION_CREATE', action, text: content, isPageContent: true };
   } catch (error) {
-    console.error('[Kaguya Writer] Create mode error:', error);
-    chrome.runtime.sendMessage({
-      type: 'STREAM_ERROR',
-      error: 'Failed to extract page content: ' + error.message
-    }).catch(() => {});
+    message = { type: 'STREAM_ERROR', error: error.message };
   }
+  await deliverToSidePanel(tab.windowId, message);
 }
 
-// Handle rewrite mode
-async function handleRewriteMode(action, selectedText, tab) {
-  try {
-    await chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_START' });
-  } catch (e) {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['content.js']
-      });
-      await new Promise(r => setTimeout(r, 100));
-      await chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_START' });
-    } catch (injectErr) {
-      console.warn('[Kaguya Writer] Could not show generating indicator:', injectErr);
-    }
-  }
-  
+async function getActiveProfile() {
+  const result = await chrome.storage.local.get(['profiles', 'activeProfileId', 'settings']);
+  const { profiles, activeProfileId } = migrateLegacyStorage(result);
+  return profiles.find(profile => profile.id === activeProfileId) || profiles[0];
+}
+
+async function handleRewriteMode(action, selectedText, tabId, frameId) {
+  const send = message => sendToContentScript(tabId, message, frameId);
+  await send({ type: 'GENERATING_START' }).catch(error => {
+    console.warn('[Kaguya Writer] Could not show generating indicator:', error);
+  });
+
   try {
     const profile = await getActiveProfile();
-    
-    if (!profile || !profile.apiKey) {
-      await chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_END' }).catch(() => {});
-      await chrome.tabs.sendMessage(tab.id, {
-        type: 'SHOW_TOAST',
-        message: 'Please configure API key in settings',
-        duration: 3000
-      }).catch(() => {});
-      return;
+    if (!isProfileConfigured(profile)) {
+      throw new Error('Configure an API URL, model, and any required API key in Settings.');
     }
-    
-    const fullPrompt = GLOBAL_INSTRUCTIONS + action.prompt_template;
-    const prompt = fullPrompt.replace(/\{\{text\}\}/g, selectedText);
-    
-    const stream = await makeAIRequest(profile, prompt);
+
+    const prompt = applyPromptTemplate(action.prompt_template, selectedText);
     let fullText = '';
-    
-    for await (const chunk of stream) {
+    for await (const chunk of streamOpenAIChat(profile, [{ role: 'user', content: prompt }])) {
       fullText += chunk;
-      chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_CHUNK' }).catch(() => {});
     }
-    
-    await chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_END' }).catch(() => {});
-    
-    try {
-      await chrome.tabs.sendMessage(tab.id, { type: 'REPLACE_TEXT', newText: fullText, originalText: selectedText });
-    } catch (err) {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['content.js']
-      });
-      await new Promise(r => setTimeout(r, 100));
-      await chrome.tabs.sendMessage(tab.id, { type: 'REPLACE_TEXT', newText: fullText, originalText: selectedText });
-    }
+    if (!fullText.trim()) throw new Error('The API returned no text to insert.');
+    await send({ type: 'REPLACE_TEXT', newText: fullText, originalText: selectedText });
   } catch (error) {
     console.error('[Kaguya Writer] Rewrite error:', error);
-    await chrome.tabs.sendMessage(tab.id, { type: 'GENERATING_END' }).catch(() => {});
-    await chrome.tabs.sendMessage(tab.id, {
-      type: 'SHOW_TOAST',
-      message: 'Error: ' + error.message,
-      duration: 3000
-    }).catch(() => {});
+    await send({ type: 'SHOW_TOAST', message: error.message, duration: 3000 }).catch(() => {});
+  } finally {
+    await send({ type: 'GENERATING_END' }).catch(() => {});
   }
 }
 
-// Make AI request - OpenAI-compatible format only
-async function* makeAIRequest(profile, prompt) {
-  const { apiUrl, apiKey, model } = profile || {};
-  
-  if (!apiKey) throw new Error('API key not configured');
-  if (!apiUrl) throw new Error('API URL not configured');
-  
-  const requestBody = {
-    model: model || 'gpt-4o',
-    messages: [{ role: 'user', content: prompt }],
-    stream: true
-  };
-  
-  const response = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(requestBody)
-  });
-  
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API Error: ${response.status} - ${error}`);
-  }
-  
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    
-    const chunk = decoder.decode(value, { stream: true });
-    const lines = chunk.split('\n');
-    
-    for (const line of lines) {
-      if (!line.trim() || line.trim() === 'data: [DONE]') continue;
-      
-      try {
-        if (line.startsWith('data: ')) {
-          const data = JSON.parse(line.slice(6));
-          if (data.choices?.[0]?.delta?.content) {
-            yield data.choices[0].delta.content;
-          }
-        }
-      } catch (e) {
-        continue;
-      }
-    }
-  }
-}
-
-// Handle extension icon click
-chrome.action.onClicked.addListener(async (tab) => {
-  try {
-    await chrome.sidePanel.open({ windowId: tab.windowId });
-    sidePanelOpen = true;
-  } catch (error) {
-    console.error('[Kaguya Writer] Failed to open side panel:', error);
-  }
+chrome.action.onClicked.addListener(tab => {
+  chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
 });
 
-// Build menus on startup
-buildContextMenus().catch(console.error);
 refreshCache().catch(console.error);
