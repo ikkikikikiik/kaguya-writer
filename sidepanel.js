@@ -1,160 +1,31 @@
 // Kaguya Writer - Side Panel JavaScript
 
-// Default profile
-const DEFAULT_PROFILE = {
-  id: 'default',
-  name: 'OpenAI',
-  apiUrl: 'https://api.openai.com/v1/chat/completions',
-  apiKey: '',
-  model: 'gpt-4o'
-};
+const {
+  DEFAULT_PROFILE,
+  DEFAULT_ACTIONS,
+  cloneDefaultActions,
+  backfillDefaultActionMetadata,
+  migrateLegacyStorage,
+  applyPromptTemplate,
+  isValidHttpUrl,
+  isLocalApiUrl,
+  isProfileConfigured,
+  streamOpenAIChat,
+  requestOpenAIChatCompletion,
+  buildChatAPIMessages,
+  escapeHtml,
+  isSafeUrl,
+  createSafeMarkdownParser
+} = globalThis.KaguyaShared;
 
-// Global instructions applied to all actions automatically
-const GLOBAL_INSTRUCTIONS = `CRITICAL INSTRUCTIONS:
-- Output ONLY the result, with no introduction or explanation
-- NO "Here is" or "Here are" phrases
-- NO multiple versions - provide ONE result only
-- NO questions at the end
-- NO formatting markers like ** or > unless necessary for the output
+const safeMarkdown = createSafeMarkdownParser(window.marked.Marked);
+const profileSetupMessage = 'Configure an API URL, model, and any required API key in Settings.';
+const statusTimers = new WeakMap();
 
-`;
-
-// Default actions organized by category
-const DEFAULT_ACTIONS = [
-  // Quick Actions (Create mode)
-  {
-    id: 'summarize',
-    label: 'Summarize',
-    prompt_template: 'Summarize the following text concisely.\n\n{{text}}',
-    mode: 'create',
-    category: 'quick',
-    createdAt: 1000,
-    tags: ['quick', 'create']
-  },
-  {
-    id: 'explain',
-    label: 'Explain',
-    prompt_template: 'Explain the following text in simple terms.\n\n{{text}}',
-    mode: 'create',
-    category: 'quick',
-    createdAt: 2000,
-    tags: ['quick', 'create']
-  },
-  
-  // Rewrite Actions
-  {
-    id: 'paraphrase',
-    label: 'Paraphrase',
-    prompt_template: 'Paraphrase the following text using different words while keeping the same meaning.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'rewrite',
-    createdAt: 3000,
-    tags: ['rewrite']
-  },
-  {
-    id: 'improve',
-    label: 'Improve',
-    prompt_template: 'Improve the following text by fixing grammar, clarity, and flow.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'rewrite',
-    createdAt: 4000,
-    tags: ['rewrite', 'grammar']
-  },
-  
-  // Change Tone Submenu
-  {
-    id: 'tone-academic',
-    label: 'Academic',
-    prompt_template: 'Rewrite the following text in an academic tone.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'tone',
-    createdAt: 5000,
-    tags: ['tone', 'formal']
-  },
-  {
-    id: 'tone-professional',
-    label: 'Professional',
-    prompt_template: 'Rewrite the following text in a professional tone.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'tone',
-    createdAt: 6000,
-    tags: ['tone', 'business']
-  },
-  {
-    id: 'tone-persuasive',
-    label: 'Persuasive',
-    prompt_template: 'Rewrite the following text to be more persuasive and compelling.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'tone',
-    createdAt: 7000,
-    tags: ['tone', 'marketing']
-  },
-  {
-    id: 'tone-casual',
-    label: 'Casual',
-    prompt_template: 'Rewrite the following text in a casual, conversational tone.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'tone',
-    createdAt: 8000,
-    tags: ['tone', 'informal']
-  },
-  {
-    id: 'tone-funny',
-    label: 'Funny',
-    prompt_template: 'Rewrite the following text to be humorous and entertaining.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'tone',
-    createdAt: 9000,
-    tags: ['tone', 'creative']
-  },
-  
-  // Change Length Submenu
-  {
-    id: 'length-shorter',
-    label: 'Make shorter',
-    prompt_template: 'Rewrite the following text to be more concise and shorter.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'length',
-    createdAt: 10000,
-    tags: ['length', 'condense']
-  },
-  {
-    id: 'length-longer',
-    label: 'Make longer',
-    prompt_template: 'Expand the following text with more detail and depth.\n\n{{text}}',
-    mode: 'rewrite',
-    category: 'length',
-    createdAt: 11000,
-    tags: ['length', 'expand']
-  },
-  
-  // Create Actions
-  {
-    id: 'tagline',
-    label: 'Tagline',
-    prompt_template: 'Generate a catchy tagline based on the following text.\n\n{{text}}',
-    mode: 'create',
-    category: 'create',
-    createdAt: 12000,
-    tags: ['create', 'marketing']
-  },
-  {
-    id: 'social-media',
-    label: 'Social media post',
-    prompt_template: 'Create a social media post based on the following text.\n\n{{text}}',
-    mode: 'create',
-    category: 'create',
-    createdAt: 13000,
-    tags: ['create', 'social']
-  }
-];
-
-// Conversation state
-let conversation = {
-  messages: [],
-  isStreaming: false,
-  currentContext: null
-};
+let conversation = { messages: [], isStreaming: false };
+let activeStreamController = null;
+let messageRenderFrame = null;
+let panelWindowId;
 
 // DOM Elements
 const elements = {
@@ -215,6 +86,7 @@ const elements = {
   editScrollPrompt: document.getElementById('editScrollPrompt'),
   saveScrollEdit: document.getElementById('saveScrollEdit'),
   deleteScrollEdit: document.getElementById('deleteScrollEdit'),
+  editStatus: document.getElementById('editStatus'),
   editSmartRewriteBtn: document.getElementById('editSmartRewriteBtn'),
   resetScrolls: document.getElementById('resetScrolls'),
   tagFilter: document.getElementById('tagFilter'),
@@ -235,34 +107,33 @@ const elements = {
 let profiles = [];
 let activeProfileId = null;
 let currentActions = [];
+let actionWrite = Promise.resolve();
 let currentTagFilter = 'all';
 let currentAttachments = []; // [{ type: 'image'|'pdf'|'page', data: ..., name: ... }, ...]
 
 // Auto-scroll state
 let isUserScrolledUp = false;
-let scrollThreshold = 50; // pixels from bottom to consider "at bottom"
+const scrollThreshold = 50; // pixels from bottom to consider "at bottom"
 
 // Initialize
 async function init() {
   setupEventListeners();
   await loadProfiles();
   await loadActions();
-  setupMessageListener();
-  
-  // Set initial chat placeholder
   updateChatPlaceholder();
-  
-  // Notify background that side panel is open
-  try {
-    await chrome.runtime.sendMessage({ type: 'SIDE_PANEL_OPEN' });
-  } catch (e) {
-    // Background may be restarting, ignore
+
+  const currentWindow = await chrome.windows.getCurrent();
+  panelWindowId = currentWindow.id;
+  setupMessageListener();
+
+  let type = 'SIDE_PANEL_READY';
+  while (true) {
+    const response = await chrome.runtime.sendMessage({ type, windowId: panelWindowId });
+    if (response?.error) throw new Error(response.error);
+    if (!response?.pendingMessage) break;
+    await acceptPanelMessage(response.pendingMessage);
+    type = 'GET_PENDING_PANEL_MESSAGE';
   }
-  
-  // Notify background when closing
-  window.addEventListener('beforeunload', () => {
-    chrome.runtime.sendMessage({ type: 'SIDE_PANEL_CLOSED' }).catch(() => {});
-  });
 }
 
 // Event Listeners
@@ -273,14 +144,18 @@ function setupEventListeners() {
   });
   
   // Chat
-  elements.sendMessage.addEventListener('click', handleSendMessage);
+  elements.sendMessage.addEventListener('click', () => {
+    if (activeStreamController) activeStreamController.abort();
+    else handleSendMessage();
+  });
   elements.chatInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       handleSendMessage();
     }
   });
   elements.chatInput.addEventListener('input', autoResizeTextarea);
+  elements.chatInput.addEventListener('paste', handleImagePaste);
   elements.newChat.addEventListener('click', startNewChat);
   
   // Auto-scroll behavior
@@ -290,7 +165,10 @@ function setupEventListeners() {
   if (elements.scrollToBottomBtn) {
     elements.scrollToBottomBtn.addEventListener('click', () => {
       isUserScrolledUp = false;
-      scrollToBottom(true);
+      elements.chatMessages.scrollTo({
+        top: elements.chatMessages.scrollHeight,
+        behavior: 'smooth'
+      });
       updateScrollButton();
     });
   }
@@ -324,13 +202,15 @@ function setupEventListeners() {
   elements.backToScrollsEdit.addEventListener('click', () => showShoinView('scrolls'));
   
   // Shoin - Crafting
+  elements.craftingView.addEventListener('scroll', handleCraftingScroll);
+  elements.editView.addEventListener('scroll', handleEditScroll);
   elements.craftScrollBtn.addEventListener('click', craftScroll);
   elements.smartRewriteBtn.addEventListener('click', () => smartRewritePrompt(elements.scrollPrompt, elements.smartRewriteBtn, elements.craftingStatus, elements.scrollName));
   
   // Shoin - Edit
   elements.saveScrollEdit.addEventListener('click', saveEditedScroll);
   elements.deleteScrollEdit.addEventListener('click', deleteEditedScroll);
-  elements.editSmartRewriteBtn.addEventListener('click', () => smartRewritePrompt(elements.editScrollPrompt, elements.editSmartRewriteBtn, null, elements.editScrollName));
+  elements.editSmartRewriteBtn.addEventListener('click', () => smartRewritePrompt(elements.editScrollPrompt, elements.editSmartRewriteBtn, elements.editStatus, elements.editScrollName));
   
   // Shoin - Reset
   elements.resetScrolls.addEventListener('click', resetScrolls);
@@ -347,7 +227,8 @@ function setupEventListeners() {
   
   // Submit on Ctrl/Cmd+Enter
   elements.customInstructionInput.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
       handleCustomInstructionSubmit();
     }
   });
@@ -395,15 +276,12 @@ function switchTab(tabId) {
 
 // Start a new chat
 function startNewChat() {
-  conversation = {
-    messages: [],
-    isStreaming: false,
-    currentContext: null
-  };
-  messageIdCounter = 0;
+  abortActiveStream();
+  conversation = { messages: [], isStreaming: false };
   isUserScrolledUp = false;
+  showChatStatus('');
   renderChat();
-  updateChatPlaceholder();
+  updateScrollButton();
 }
 
 // Update chat input placeholder based on conversation state
@@ -417,11 +295,12 @@ function updateChatPlaceholder() {
 
 // Add a message to the chat
 let messageIdCounter = 0;
-function addMessage(role, content, isStreaming = false, attachment = null) {
+function addMessage(role, content, isStreaming = false, attachment = null, apiContent) {
   const message = {
     id: `${Date.now()}-${++messageIdCounter}`,
     role,
     content,
+    apiContent,
     isStreaming,
     attachment
   };
@@ -432,44 +311,31 @@ function addMessage(role, content, isStreaming = false, attachment = null) {
   return message;
 }
 
-// Update a message content
-function updateMessage(messageId, newContent) {
-  const message = conversation.messages.find(m => m.id === messageId);
-  if (message) {
-    message.content = newContent;
-    const msgEl = document.querySelector(`[data-message-id="${messageId}"] .message-content`);
-    if (msgEl) {
-      msgEl.innerHTML = formatMessageContent(newContent);
-    }
-  }
+function scheduleMessageRender(message) {
+  if (messageRenderFrame !== null) return;
+  messageRenderFrame = requestAnimationFrame(() => {
+    messageRenderFrame = null;
+    const content = elements.chatMessages.querySelector(`[data-message-id="${message.id}"] .message-content`);
+    if (content) content.innerHTML = formatMessageContent(message.content);
+    scrollToBottom();
+  });
 }
 
-// Mark message as complete (remove streaming indicator and add copy button)
-function completeMessage(messageId) {
-  const message = conversation.messages.find(m => m.id === messageId);
-  if (message) {
-    message.isStreaming = false;
-    const msgEl = document.querySelector(`[data-message-id="${messageId}"]`);
-    if (msgEl) {
-      msgEl.classList.remove('streaming');
-      
-      // Add copy button to actions if not present (for AI messages that were streaming)
-      const actionsDiv = msgEl.querySelector('.message-actions');
-      if (actionsDiv && message.role === 'assistant' && !actionsDiv.querySelector('.message-copy-btn')) {
-        const copyBtn = document.createElement('button');
-        copyBtn.className = 'message-copy-btn';
-        copyBtn.title = 'Copy message';
-        copyBtn.innerHTML = `
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-          </svg>
-        `;
-        copyBtn.addEventListener('click', () => copyMessage(messageId));
-        actionsDiv.appendChild(copyBtn);
-      }
-    }
+function completeMessage(message) {
+  if (messageRenderFrame !== null) {
+    cancelAnimationFrame(messageRenderFrame);
+    messageRenderFrame = null;
   }
+  message.isStreaming = false;
+
+  const previous = elements.chatMessages.querySelector(`[data-message-id="${message.id}"]`);
+  if (message.content) {
+    renderMessage(message, previous);
+  } else {
+    previous?.remove();
+    conversation.messages = conversation.messages.filter(item => item !== message);
+  }
+  scrollToBottom();
 }
 
 // Render the entire chat
@@ -488,10 +354,11 @@ function renderChat() {
     scrollToBottom(true); // Force scroll when loading context
   }
   updateChatPlaceholder();
+  updateScrollButton();
 }
 
 // Render a single message
-function renderMessage(message) {
+function renderMessage(message, previous = null) {
   const welcome = elements.chatMessages.querySelector('.chat-welcome');
   if (welcome) welcome.remove();
   
@@ -504,7 +371,7 @@ function renderMessage(message) {
   
   // Create message structure - copy button positioned at bottom of bubble
   const copyBtnHtml = !message.isStreaming ? `
-    <button class="message-copy-btn" title="Copy message" data-message-id="${message.id}">
+    <button class="message-copy-btn" title="Copy message" aria-label="Copy message">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
@@ -514,7 +381,7 @@ function renderMessage(message) {
   
   // Build attachment indicator if present
   let attachmentHtml = '';
-  if (message.attachment) {
+  if (message.attachment && (!Array.isArray(message.attachment) || message.attachment.length)) {
     const attachments = Array.isArray(message.attachment) ? message.attachment : [message.attachment];
     const icons = attachments.map(a => {
       const icon = a.type === 'image' ? '🖼️' : a.type === 'pdf' ? '📄' : a.type === 'page' ? '🌐' : '📎';
@@ -527,12 +394,20 @@ function renderMessage(message) {
     `;
   }
   
+  const displayContent = message.role === 'user' && message.apiContent !== undefined
+    ? escapeHtml(message.content).replace(/\n/g, '<br>')
+    : formatMessageContent(message.content);
+
+  const contentHtml = displayContent || message.isStreaming
+    ? `<div class="message-content">${displayContent}</div>`
+    : '';
+
   msgEl.innerHTML = `
     <div class="message-header">
       <span class="message-avatar">${avatar}</span>
       <span class="message-label">${label}</span>
     </div>
-    <div class="message-content">${formatMessageContent(message.content)}</div>
+    ${contentHtml}
     ${attachmentHtml}
     <div class="message-actions">
       ${copyBtnHtml}
@@ -545,88 +420,54 @@ function renderMessage(message) {
     copyBtn.addEventListener('click', () => copyMessage(message.id));
   }
   
-  elements.chatMessages.appendChild(msgEl);
+  if (previous) previous.replaceWith(msgEl);
+  else elements.chatMessages.appendChild(msgEl);
 }
 
-// Parse Markdown tables
-function parseTables(html) {
-  const tableRegex = /(^|\n)((?:\|[^\n]*\|[\n]?)+)/g;
-  
-  return html.replace(tableRegex, (match, prefix, tableBlock) => {
-    const lines = tableBlock.trim().split('\n').filter(line => line.trim());
-    
-    if (lines.length < 2) return match;
-    
-    const separatorLine = lines[1];
-    const isSeparator = /^\|[\s\-:|]+\|$/.test(separatorLine) || /^\|[\s\-:|]+\|/.test(separatorLine);
-    
-    if (!isSeparator) return match;
-    
-    let tableHtml = '<table>';
-    
-    const headerCells = parseTableRow(lines[0]);
-    tableHtml += '<thead><tr>';
-    headerCells.forEach(cell => {
-      tableHtml += `<th>${cell.trim()}</th>`;
-    });
-    tableHtml += '</tr></thead>';
-    
-    if (lines.length > 2) {
-      tableHtml += '<tbody>';
-      for (let i = 2; i < lines.length; i++) {
-        const rowCells = parseTableRow(lines[i]);
-        if (rowCells.length > 0) {
-          tableHtml += '<tr>';
-          rowCells.forEach(cell => {
-            tableHtml += `<td>${cell.trim()}</td>`;
-          });
-          tableHtml += '</tr>';
-        }
-      }
-      tableHtml += '</tbody>';
+const markdownTags = new Set([
+  'a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul'
+]);
+const forbiddenMarkdownTags = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button',
+  'textarea', 'select', 'meta', 'link', 'base', 'svg', 'math', 'template', 'noscript'
+]);
+
+function sanitizeRenderedHtml(rawHtml) {
+  const { body } = new DOMParser().parseFromString(rawHtml, 'text/html');
+  for (const element of body.querySelectorAll('*')) {
+    const tag = element.localName;
+    if (forbiddenMarkdownTags.has(tag)) {
+      element.remove();
+      continue;
     }
-    
-    tableHtml += '</table>';
-    return prefix + tableHtml;
-  });
-}
+    if (!markdownTags.has(tag)) {
+      element.replaceWith(...element.childNodes);
+      continue;
+    }
 
-function parseTableRow(row) {
-  let cleanRow = row.trim();
-  if (cleanRow.startsWith('|')) cleanRow = cleanRow.slice(1);
-  if (cleanRow.endsWith('|')) cleanRow = cleanRow.slice(0, -1);
-  return cleanRow.split('|').map(cell => cell.trim());
-}
+    const href = tag === 'a' ? element.getAttribute('href') : null;
+    for (const { name, value } of [...element.attributes]) {
+      const allowed = (tag === 'code' && name === 'class' && /^language-[\w+-]+$/.test(value)) ||
+        ((tag === 'th' || tag === 'td') && name === 'align' && /^(left|center|right)$/i.test(value));
+      if (!allowed) element.removeAttribute(name);
+    }
 
-// Format message content with Markdown support
-function formatMessageContent(content) {
-  if (!content) return '';
-  
-  // Use marked.js for markdown parsing
-  if (typeof marked !== 'undefined') {
-    // Configure marked options
-    marked.setOptions({
-      breaks: true,
-      gfm: true,
-      headerIds: false,
-      mangle: false,
-      sanitize: false
-    });
-    
-    let html = marked.parse(content);
-    
-    // Add target="_blank" to links for security
-    html = html.replace(/<a href="([^"]+)"/g, '<a href="$1" target="_blank" rel="noopener"');
-    
-    return html;
+    if (tag === 'a') {
+      if (isSafeUrl(href)) {
+        element.setAttribute('href', href.trim());
+        element.setAttribute('target', '_blank');
+        element.setAttribute('rel', 'noopener noreferrer');
+      } else {
+        element.replaceWith(...element.childNodes);
+      }
+    }
   }
-  
-  // Fallback to simple HTML escaping if marked is not available
-  return content
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/\n/g, '<br>');
+  return body.innerHTML;
+}
+
+function formatMessageContent(content) {
+  return content ? sanitizeRenderedHtml(safeMarkdown.parse(content)) : '';
 }
 
 // Check if user is at bottom of chat
@@ -668,264 +509,85 @@ function handleChatScroll() {
   updateScrollButton();
 }
 
-// Handle sending a message
 async function handleSendMessage() {
+  if (conversation.isStreaming) return;
   const text = elements.chatInput.value.trim();
-  if ((!text && currentAttachments.length === 0) || conversation.isStreaming) return;
-  
-  // Store attachment reference before clearing
-  const attachmentsToSend = [...currentAttachments];
-  
-  // Build message with attachment context (for text-only display)
-  let fullMessage = text;
-  if (attachmentsToSend.length > 0) {
-    const attachmentContext = buildAttachmentContext(attachmentsToSend);
-    fullMessage = text ? `${text}\n\n${attachmentContext}` : attachmentContext;
-  }
-  
-  addMessage('user', text || '[Attachments]', false, attachmentsToSend.length > 0 ? attachmentsToSend : null);
-  elements.chatInput.value = '';
-  elements.chatInput.style.height = 'auto';
-  
-  // Clear attachment from UI
-  clearAttachment();
-  
-  await sendChatMessage(fullMessage, attachmentsToSend);
-}
-
-// Build attachment context for the message
-function buildAttachmentContext(attachments) {
-  if (!attachments || attachments.length === 0) return '';
-  if (!Array.isArray(attachments)) attachments = [attachments];
-  
-  const contexts = [];
-  
-  for (const attachment of attachments) {
-    const { type, data, name } = attachment;
-    
-    if (type === 'page') {
-      contexts.push(`[Attached Webpage: ${data.title} (${data.url})]\n\nPage Content:\n${data.content}`);
-    } else if (type === 'image') {
-      contexts.push(`[Attached Image: ${name}]`);
-    } else if (type === 'pdf') {
-      const maxLength = 15000;
-      let pdfContent = data;
-      if (data.length > maxLength) {
-        pdfContent = data.substring(0, maxLength) + '\n\n[PDF truncated due to length...]';
-      }
-      contexts.push(`[Attached PDF: ${name}]\n\nPDF Content:\n${pdfContent}`);
-    }
-  }
-  
-  if (contexts.length === 1) {
-    return contexts[0];
-  }
-  
-  return contexts.map((ctx, i) => `--- Attachment ${i + 1} ---\n${ctx}`).join('\n\n');
-}
-
-// Send a chat message and get AI response
-async function sendChatMessage(userMessage, attachment = null) {
-  const profile = getActiveProfile();
-  
-  if (!profile || !profile.apiKey) {
-    showChatStatus('Please configure your API key in Settings', 'error');
+  if (!text && !currentAttachments.length) return;
+  if (currentAttachments.some(attachment => attachment.loading)) {
+    showChatStatus('Wait for attachments to finish loading or remove them.', 'error');
     return;
   }
-  
-  conversation.isStreaming = true;
-  elements.sendMessage.disabled = true;
-  showChatStatus('Thinking...', 'loading');
-  
-  const messages = buildMessagesForAPI(userMessage, attachment);
-  const assistantMsg = addMessage('assistant', '', true);
-  
+  const profile = getActiveProfile();
+  if (!isProfileConfigured(profile)) {
+    showChatStatus(profileSetupMessage, 'error');
+    return;
+  }
+
+  addMessage('user', text, false, [...currentAttachments]);
+  elements.chatInput.value = '';
+  elements.chatInput.style.height = 'auto';
+  clearAttachment();
+  await sendChatMessage(profile, buildChatAPIMessages(conversation.messages), 'Thinking...');
+}
+
+function setStreaming(isStreaming) {
+  conversation.isStreaming = isStreaming;
+  const button = elements.sendMessage;
+  const label = isStreaming ? 'Stop' : 'Send';
+  button.classList.toggle('streaming', isStreaming);
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.querySelector('path').setAttribute('d',
+    isStreaming ? 'M6 6h12v12H6z' : 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z');
+}
+
+function abortActiveStream() {
+  if (!activeStreamController) return;
+  const controller = activeStreamController;
+  activeStreamController = null;
+  controller.abort();
+  const message = conversation.messages.find(item => item.isStreaming);
+  if (message) completeMessage(message);
+  setStreaming(false);
+}
+
+async function sendChatMessage(profile, messages, loadingMessage) {
+  const controller = new AbortController();
+  activeStreamController = controller;
+  setStreaming(true);
+  showChatStatus(loadingMessage, 'loading');
+  const message = addMessage('assistant', '', true);
+
   try {
-    const stream = await makeChatRequest(profile, messages);
-    let fullText = '';
-    
-    for await (const chunk of stream) {
-      fullText += chunk;
-      updateMessage(assistantMsg.id, fullText);
-      scrollToBottom();
+    for await (const chunk of streamOpenAIChat(profile, messages, { signal: controller.signal })) {
+      if (activeStreamController !== controller) return;
+      message.content += chunk;
+      scheduleMessageRender(message);
     }
-    
-    completeMessage(assistantMsg.id);
-    showChatStatus('', '');
+    if (activeStreamController === controller) {
+      showChatStatus(message.content ? '' : 'The API returned no text.', message.content ? '' : 'error');
+    }
   } catch (error) {
-    console.error('[Kaguya Writer] Chat error:', error);
-    let errorMsg = error.message;
-    if (error.message.includes('does not support image input') || 
-        error.message.includes('image_url') ||
-        error.message.includes('Cannot read')) {
-      errorMsg = 'Your current model does not support image attachments. Please use a vision-capable model (e.g., GPT-4 Vision) or remove image attachments.';
-    }
-    updateMessage(assistantMsg.id, `Error: ${errorMsg}`);
-    completeMessage(assistantMsg.id);
-    showChatStatus('Error occurred', 'error');
-  } finally {
-    conversation.isStreaming = false;
-    elements.sendMessage.disabled = false;
-  }
-}
-
-// Build messages array for API from conversation history
-function buildMessagesForAPI(currentUserMessage, attachments = null) {
-  const messages = [];
-  
-  if (conversation.currentContext) {
-    messages.push({
-      role: 'system',
-      content: `The user is asking about this content:\n\n${conversation.currentContext}\n\nRespond to their questions about this content.`
-    });
-  }
-  
-  const history = conversation.messages; // Include all conversation history
-  for (const msg of history) {
-    if (!msg.isStreaming && msg.content) {
-      // Check if this message has attachments that need to be included
-      const msgAttachments = msg.attachment;
-      if (msgAttachments) {
-        const attachmentsArray = Array.isArray(msgAttachments) ? msgAttachments : [msgAttachments];
-        const hasImage = attachmentsArray.some(a => a.type === 'image');
-        const hasPage = attachmentsArray.some(a => a.type === 'page');
-        
-        if (hasImage) {
-          // Include images in content array format for vision models
-          const content = [{ type: 'text', text: msg.content }];
-          for (const att of attachmentsArray) {
-            if (att.type === 'image') {
-              content.push({ type: 'image_url', image_url: { url: att.data } });
-            }
-          }
-          messages.push({ role: msg.role, content });
-        } else if (hasPage) {
-          // Include all webpage content with the message
-          let fullContent = msg.content;
-          for (const att of attachmentsArray) {
-            if (att.type === 'page') {
-              const { title, url, content } = att.data;
-              fullContent += `\n\n[Attached Webpage: ${title}]\nURL: ${url}\n\nContent:\n${content}`;
-            }
-          }
-          messages.push({ role: msg.role, content: fullContent });
-        } else {
-          messages.push({ role: msg.role, content: msg.content });
-        }
-      } else {
-        messages.push({
-          role: msg.role,
-          content: msg.content
-        });
-      }
-    }
-  }
-  
-  const lastMsg = history[history.length - 1];
-  if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== currentUserMessage) {
-    // Check if there are attachments to send as multimodal content
-    if (attachments && attachments.length > 0) {
-      const hasImage = attachments.some(a => a.type === 'image');
-      const hasOnlyPages = attachments.every(a => a.type === 'page');
-      
-      if (hasImage) {
-        // OpenAI vision format with content array for images
-        const content = [];
-        if (currentUserMessage) {
-          content.push({ type: 'text', text: currentUserMessage });
-        }
-        for (const att of attachments) {
-          if (att.type === 'image') {
-            content.push({
-              type: 'image_url',
-              image_url: { url: att.data }
-            });
-          }
-        }
-        messages.push({ role: 'user', content });
-      } else if (hasOnlyPages) {
-        // Multiple pages - include all content
-        let fullContent = currentUserMessage;
-        for (let i = 0; i < attachments.length; i++) {
-          const att = attachments[i];
-          if (att.type === 'page') {
-            const { title, url, content } = att.data;
-            fullContent += `\n\n--- Webpage ${i + 1}: ${title} ---\nURL: ${url}\n\n${content}`;
-          }
-        }
-        messages.push({ role: 'user', content: fullContent });
-      } else {
-        messages.push({ role: 'user', content: currentUserMessage });
-      }
+    if (activeStreamController !== controller) return;
+    if (error.name === 'AbortError' || controller.signal.aborted) {
+      showChatStatus('');
     } else {
-      messages.push({
-        role: 'user',
-        content: currentUserMessage
-      });
+      const detail = /does not support image input|image_url/i.test(error.message)
+        ? 'Use a model that supports image attachments, or remove the images.'
+        : error.message;
+      showChatStatus(detail, 'error');
     }
-  }
-  
-  return messages;
-}
-
-// Make chat API request with streaming - OpenAI-compatible only
-async function* makeChatRequest(profile, messages) {
-  const { apiUrl, apiKey, model } = profile || {};
-  
-  if (!apiKey) throw new Error('API key not configured');
-  if (!apiUrl) throw new Error('API URL not configured');
-  
-  const requestBody = {
-    model: model || 'gpt-4o',
-    messages: messages,
-    stream: true
-  };
-  
-  const response = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(requestBody)
-  });
-  
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API Error: ${response.status} - ${error}`);
-  }
-  
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    
-    const chunk = decoder.decode(value, { stream: true });
-    const lines = chunk.split('\n');
-    
-    for (const line of lines) {
-      if (!line.trim() || line.trim() === 'data: [DONE]') continue;
-      
-      try {
-        if (line.startsWith('data: ')) {
-          const data = JSON.parse(line.slice(6));
-          if (data.choices?.[0]?.delta?.content) {
-            yield data.choices[0].delta.content;
-          }
-        }
-      } catch (e) {
-        continue;
-      }
+  } finally {
+    if (activeStreamController === controller) {
+      completeMessage(message);
+      activeStreamController = null;
+      setStreaming(false);
     }
   }
 }
 
-// Show chat status
-function showChatStatus(message, type) {
-  elements.chatStatus.textContent = message;
-  elements.chatStatus.className = 'chat-status' + (type ? ` ${type}` : '');
+function showChatStatus(message, type = '', duration) {
+  showStatus(elements.chatStatus, message, type, 'chat-status', duration);
 }
 
 // Copy specific message
@@ -939,95 +601,42 @@ async function copyMessage(messageId) {
   
   try {
     await navigator.clipboard.writeText(message.content);
-    showChatStatus('Copied!', '');
-    setTimeout(() => showChatStatus('', ''), 1500);
+    showChatStatus('Copied!', 'success', 1500);
   } catch (err) {
     showChatStatus('Failed to copy', 'error');
   }
 }
 
-// Handle incoming action from context menu
-async function handleIncomingAction(action, text, isPageContent = false) {
+// Handle incoming action from the context menu.
+async function handleIncomingAction(action, text, isPageContent = false, displayLabel) {
   switchTab('chat');
-  
-  conversation.currentContext = isPageContent ? text : null;
-  
-  // Apply global instructions to action prompt
-  const fullPrompt = GLOBAL_INSTRUCTIONS + action.prompt_template;
-  const prompt = fullPrompt.replace(/\{\{text\}\}/g, text);
-  
-  let actionLabel = isPageContent ? `${action.label} (page content)` : action.label;
-  
-  // For custom instructions, show the actual instruction text instead of generic label
-  if (action.label === 'Ask about this' && action.prompt_template) {
-    const instruction = action.prompt_template
-      .replace(/\{\{text\}\}/g, '')
-      .replace(/\n+/g, ' ')
-      .trim();
-    if (instruction) {
-      actionLabel = instruction;
-    }
-  }
-  
-  // Build message with text excerpt preview (120 chars max)
-  const textPreview = text 
-    ? `"${text.substring(0, 120)}${text.length > 120 ? '...' : ''}"` 
-    : '';
-  const messageContent = textPreview 
-    ? `${actionLabel}: ${textPreview}` 
-    : `[${actionLabel}]`;
-  
-  addMessage('user', messageContent);
-  
+  if (customInstructionState) hideCustomInstructionModal();
+  abortActiveStream();
+  showChatStatus('');
+
+  const label = displayLabel ?? (isPageContent ? `${action.label} (page content)` : action.label);
+  const preview = text ? `"${text.slice(0, 120)}${text.length > 120 ? '...' : ''}"` : '';
+  const display = preview ? `${label}: ${preview}` : label;
+  const apiContent = applyPromptTemplate(action.prompt_template, text);
+  const userMessage = addMessage('user', display, false, null, apiContent);
+
   const profile = getActiveProfile();
-  if (!profile || !profile.apiKey) {
-    addMessage('assistant', 'Please configure your API key in the Settings tab.');
+  if (!isProfileConfigured(profile)) {
+    showChatStatus(profileSetupMessage, 'error');
     return;
   }
-  
-  conversation.isStreaming = true;
-  showChatStatus('Generating...', 'loading');
-  
-  const messages = [{ role: 'user', content: prompt }];
-  const assistantMsg = addMessage('assistant', '', true);
-  
-  try {
-    const stream = await makeChatRequest(profile, messages);
-    let fullText = '';
-    
-    for await (const chunk of stream) {
-      fullText += chunk;
-      updateMessage(assistantMsg.id, fullText);
-      scrollToBottom();
-    }
-    
-    completeMessage(assistantMsg.id);
-    showChatStatus('', '');
-  } catch (error) {
-    console.error('[Kaguya Writer] Action error:', error);
-    updateMessage(assistantMsg.id, `Error: ${error.message}`);
-    completeMessage(assistantMsg.id);
-    showChatStatus('Error occurred', 'error');
-  } finally {
-    conversation.isStreaming = false;
-  }
+  await sendChatMessage(profile, buildChatAPIMessages([userMessage]), 'Generating...');
 }
 
 // ==================== PROFILE FUNCTIONS ====================
 
 // Load profiles from storage
 async function loadProfiles() {
-  const result = await chrome.storage.local.get(['profiles', 'activeProfileId']);
-  
-  if (!result.profiles || result.profiles.length === 0) {
-    profiles = [{ ...DEFAULT_PROFILE, id: 'profile-' + Date.now() }];
-    activeProfileId = profiles[0].id;
-    await saveProfilesToStorage();
-  } else {
-    profiles = result.profiles;
-    activeProfileId = result.activeProfileId || profiles[0]?.id;
-  }
-  
+  const stored = await chrome.storage.local.get(['profiles', 'activeProfileId', 'settings']);
+  const migrated = migrateLegacyStorage(stored);
+  profiles = migrated.profiles;
+  activeProfileId = profiles.find(profile => profile.id === migrated.activeProfileId)?.id ?? profiles[0].id;
+  if (migrated !== stored) await saveProfilesToStorage();
   renderProfileSelect();
   loadActiveProfile();
 }
@@ -1049,7 +658,7 @@ function getActiveProfile() {
 // Render profile selector
 function renderProfileSelect() {
   elements.profileSelect.innerHTML = profiles.map(p => 
-    `<option value="${p.id}" ${p.id === activeProfileId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+    `<option value="${escapeHtml(p.id)}" ${p.id === activeProfileId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
   ).join('');
 }
 
@@ -1065,11 +674,15 @@ function loadActiveProfile() {
 }
 
 // Handle profile selection change
-function handleProfileSelect() {
+async function handleProfileSelect() {
   activeProfileId = elements.profileSelect.value;
   loadActiveProfile();
-  saveProfilesToStorage();
-  showStatus(elements.settingsStatus, 'Profile switched!', 'success');
+  try {
+    await saveProfilesToStorage();
+    showStatus(elements.settingsStatus, 'Profile switched!', 'success');
+  } catch (error) {
+    showStatus(elements.settingsStatus, error.message, 'error');
+  }
 }
 
 // Save current profile
@@ -1079,34 +692,39 @@ async function saveProfile() {
   const apiKey = elements.apiKey.value.trim();
   const model = elements.model.value.trim();
   
-  if (!name || !apiUrl || !apiKey || !model) {
-    showStatus(elements.settingsStatus, 'Please fill in all fields', 'error');
+  if (!name || !model) {
+    showStatus(elements.settingsStatus, 'Enter a profile name and model.', 'error');
+    return;
+  }
+  if (!isValidHttpUrl(apiUrl)) {
+    showStatus(elements.settingsStatus, 'Enter a valid HTTP or HTTPS API URL.', 'error');
+    return;
+  }
+  if (!apiKey && !isLocalApiUrl(apiUrl)) {
+    showStatus(elements.settingsStatus, 'Enter an API key for this endpoint. Local endpoints can omit it.', 'error');
     return;
   }
   
   const profile = getActiveProfile();
-  if (profile) {
-    profile.name = name;
-    profile.apiUrl = apiUrl;
-    profile.apiKey = apiKey;
-    profile.model = model;
+  if (!profile) return;
+  const previous = [...profiles];
+  profiles = profiles.map(item => item === profile ? { ...item, name, apiUrl, apiKey, model } : item);
+  try {
+    await saveProfilesToStorage();
+    renderProfileSelect();
+    showStatus(elements.settingsStatus, 'Profile saved!', 'success');
+  } catch (error) {
+    profiles = previous;
+    showStatus(elements.settingsStatus, error.message, 'error');
   }
-  
-  await saveProfilesToStorage();
-  renderProfileSelect();
-  showStatus(elements.settingsStatus, 'Profile saved!', 'success');
-  
-  chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
 }
 
 // Create new profile
 async function createNewProfile() {
   const newProfile = {
+    ...DEFAULT_PROFILE,
     id: 'profile-' + Date.now(),
-    name: 'New Profile',
-    apiUrl: 'https://api.openai.com/v1/chat/completions',
-    apiKey: '',
-    model: 'gpt-4o'
+    name: 'New Profile'
   };
   
   profiles.push(newProfile);
@@ -1138,19 +756,23 @@ async function deleteCurrentProfile() {
 
 // ==================== ACTION FUNCTIONS ====================
 
-// Load actions
 async function loadActions() {
-  const result = await chrome.storage.local.get(['actions']);
-  currentActions = result.actions || [...DEFAULT_ACTIONS];
-  renderActionsList();
-}
-
-// Render actions list - kept for backward compatibility, delegates to renderScrollsList
-function renderActionsList() {
+  const { actions } = await chrome.storage.local.get('actions');
+  currentActions = actions == null ? cloneDefaultActions() : backfillDefaultActionMetadata(actions).actions;
   renderScrollsList();
 }
 
-
+function updateActions(update) {
+  const write = actionWrite.then(async () => {
+    const updated = update(currentActions);
+    if (updated === currentActions) return false;
+    await chrome.storage.local.set({ actions: updated });
+    currentActions = updated;
+    return true;
+  });
+  actionWrite = write.catch(() => {});
+  return write;
+}
 
 // Show field-level error with visual feedback
 function showFieldError(inputElement, message) {
@@ -1169,17 +791,8 @@ function showFieldError(inputElement, message) {
   errorEl.textContent = message;
 }
 
-// Show crafting status message
 function showCraftingStatus(message, type = '') {
-  elements.craftingStatus.textContent = message;
-  elements.craftingStatus.className = 'crafting-status' + (type ? ' ' + type : '');
-  
-  if (type === 'success') {
-    setTimeout(() => {
-      elements.craftingStatus.textContent = '';
-      elements.craftingStatus.className = 'crafting-status';
-    }, 3000);
-  }
+  showStatus(elements.craftingStatus, message, type, 'crafting-status');
 }
 
 // ==================== SHOIN (SCROLLS) ====================
@@ -1188,6 +801,7 @@ function showCraftingStatus(message, type = '') {
 const AVATAR_COLORS = ['cyan', 'magenta', 'amber', 'purple', 'emerald', 'rose'];
 
 function getAvatarColor(str) {
+  if (typeof str !== 'string' || !str) return AVATAR_COLORS[0];
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
     hash = str.charCodeAt(i) + ((hash << 5) - hash);
@@ -1197,30 +811,19 @@ function getAvatarColor(str) {
 
 // Show specific Shoin view
 function showShoinView(view) {
-  elements.scrollsView.classList.remove('active');
-  elements.craftingView.classList.remove('active');
-  elements.editView.classList.remove('active');
-  
-  // Remove scroll listeners when switching views
-  elements.craftingView.removeEventListener('scroll', handleCraftingScroll);
-  elements.editView.removeEventListener('scroll', handleEditScroll);
-  
+  elements.scrollsView.classList.toggle('active', view === 'scrolls');
+  elements.craftingView.classList.toggle('active', view === 'crafting');
+  elements.editView.classList.toggle('active', view === 'edit');
+
   if (view === 'scrolls') {
-    elements.scrollsView.classList.add('active');
     renderScrollsList();
   } else if (view === 'crafting') {
-    elements.craftingView.classList.add('active');
+    elements.craftingView.scrollTop = 0;
+    elements.craftingHeader.classList.remove('scrolled');
     clearCraftingForm();
-    // Add scroll listener for floating button effect
-    setTimeout(() => {
-      elements.craftingView.addEventListener('scroll', handleCraftingScroll);
-    }, 0);
   } else if (view === 'edit') {
-    elements.editView.classList.add('active');
-    // Add scroll listener for floating button effect
-    setTimeout(() => {
-      elements.editView.addEventListener('scroll', handleEditScroll);
-    }, 0);
+    elements.editView.scrollTop = 0;
+    elements.editHeader.classList.remove('scrolled');
   }
 }
 
@@ -1248,10 +851,11 @@ function handleEditScroll() {
 function clearCraftingForm() {
   elements.scrollName.value = '';
   elements.scrollMode.value = 'rewrite';
+  elements.scrollTags.value = '';
   elements.scrollPrompt.value = '';
   clearFieldError(elements.scrollName);
   clearFieldError(elements.scrollPrompt);
-  elements.craftingStatus.textContent = '';
+  showCraftingStatus('');
 }
 
 // Render scrolls list with card UI - shows ALL scrolls (default + custom), newest first
@@ -1264,12 +868,13 @@ function renderScrollsList() {
     }
   });
   const uniqueTags = Array.from(allTags).sort();
+  if (!uniqueTags.includes(currentTagFilter)) currentTagFilter = 'all';
   
   // Render tag filter
   renderTagFilter(uniqueTags);
   
   // Filter and sort scrolls
-  let filteredActions = currentActions.filter(action => {
+  const filteredActions = currentActions.filter(action => {
     if (currentTagFilter === 'all') return true;
     return action.tags && action.tags.includes(currentTagFilter);
   });
@@ -1297,45 +902,45 @@ function renderScrollsList() {
   
   elements.scrollsList.innerHTML = sortedActions.map(action => {
     const avatarColor = getAvatarColor(action.label);
-    const firstLetter = action.label.charAt(0).toUpperCase();
+    const firstLetter = escapeHtml((action.label || '?').charAt(0).toUpperCase());
     const isDefault = DEFAULT_ACTIONS.find(d => d.id === action.id);
     const tagsHtml = action.tags && action.tags.length > 0 
       ? `<div class="scroll-tags">${action.tags.map(tag => `<span class="scroll-tag">${escapeHtml(tag)}</span>`).join('')}</div>`
       : '';
     
     return `
-      <div class="scroll-card ${isDefault ? 'default-scroll' : ''} ${action.hidden ? 'hidden-scroll' : ''}" data-id="${action.id}">
-        <div class="scroll-avatar ${action.hidden ? 'grayscale' : avatarColor}" data-id="${action.id}" title="${action.hidden ? 'Unhide scroll' : 'Hide scroll'}">
+      <div class="scroll-card ${isDefault ? 'default-scroll' : ''} ${action.hidden ? 'hidden-scroll' : ''}" data-id="${escapeHtml(action.id)}">
+        <button type="button" class="scroll-avatar ${action.hidden ? 'grayscale' : avatarColor}" data-id="${escapeHtml(action.id)}" title="${action.hidden ? 'Unhide scroll' : 'Hide scroll'}" aria-label="${action.hidden ? 'Unhide scroll' : 'Hide scroll'}">
           ${firstLetter}
-          <div class="avatar-overlay">
+          <span class="avatar-overlay">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               ${action.hidden 
                 ? '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>' 
                 : '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>'}
             </svg>
-          </div>
-        </div>
+          </span>
+        </button>
         <div class="scroll-info">
           <div class="scroll-name">${escapeHtml(action.label)} ${isDefault ? '<span class="scroll-badge">Default</span>' : ''} ${action.hidden ? '<span class="scroll-badge hidden-badge">Hidden</span>' : ''}</div>
           <div class="scroll-preview">${escapeHtml(action.prompt_template.substring(0, 60))}${action.prompt_template.length > 60 ? '...' : ''}</div>
           ${tagsHtml}
         </div>
         <div class="scroll-actions">
-          <button class="scroll-action-btn edit" title="Edit" data-id="${action.id}">
+          <button class="scroll-action-btn edit" title="Edit" aria-label="Edit scroll" data-id="${escapeHtml(action.id)}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
               <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
             </svg>
           </button>
           ${isDefault ? `
-          <button class="scroll-action-btn delete" title="Reset to default" data-id="${action.id}">
+          <button class="scroll-action-btn delete" title="Reset to default" aria-label="Reset scroll to default" data-id="${escapeHtml(action.id)}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
               <path d="M3 3v5h5"/>
             </svg>
           </button>
           ` : `
-          <button class="scroll-action-btn delete" title="Delete" data-id="${action.id}">
+          <button class="scroll-action-btn delete" title="Delete" aria-label="Delete scroll" data-id="${escapeHtml(action.id)}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
             </svg>
@@ -1355,6 +960,10 @@ function renderScrollsList() {
     btn.addEventListener('click', (e) => deleteScroll(e.currentTarget.dataset.id));
   });
   
+  document.querySelectorAll('.scroll-info').forEach(info => {
+    info.addEventListener('click', (e) => openEditScroll(e.currentTarget.closest('.scroll-card').dataset.id));
+  });
+
   // Avatar click to toggle hidden state
   document.querySelectorAll('.scroll-avatar').forEach(avatar => {
     avatar.addEventListener('click', (e) => toggleScrollHidden(e.currentTarget.dataset.id));
@@ -1383,101 +992,70 @@ function renderTagFilter(tags) {
   // Attach event listeners
   elements.tagFilter.querySelectorAll('.tag-chip').forEach(chip => {
     chip.addEventListener('click', (e) => {
-      currentTagFilter = e.target.dataset.tag;
+      currentTagFilter = e.currentTarget.dataset.tag;
       renderScrollsList();
     });
   });
 }
 
-// Craft new scroll - auto-generates missing fields using smart rewrite
+// Craft a scroll, using AI only to complete or refine missing fields.
 async function craftScroll() {
+  if (elements.craftScrollBtn.disabled) return;
   let name = elements.scrollName.value.trim();
   const mode = elements.scrollMode.value;
-  const tagsInput = elements.scrollTags.value.trim();
+  const tags = elements.scrollTags.value.split(',').map(tag => tag.trim().toLowerCase()).filter(Boolean);
   let prompt = elements.scrollPrompt.value.trim();
-  
-  // Clear previous errors
+
   clearFieldError(elements.scrollName);
   clearFieldError(elements.scrollPrompt);
-  
-  // Check if at least one field is filled (minimum requirement)
   if (!name && !prompt) {
     showFieldError(elements.scrollName, 'Scroll name is required');
     showFieldError(elements.scrollPrompt, 'Prompt template is required');
-    showCraftingStatus('Please enter at least a scroll name or prompt', 'error');
+    showCraftingStatus('Enter a name or a prompt to get started.', 'error');
     return;
   }
-  
-  // Get profile for smart generation
-  const profile = await getActiveProfile();
-  if (!profile.apiKey) {
-    showCraftingStatus('Please configure an API profile first', 'error');
+
+  const profile = getActiveProfile();
+  if ((!name || !prompt.includes('{{text}}')) && !isProfileConfigured(profile)) {
+    showCraftingStatus('Enter a name and a prompt containing {{text}}, or configure an API profile for AI assistance.', 'error');
     return;
   }
-  
-  // Auto-generate missing fields
+
+  elements.craftScrollBtn.disabled = true;
+  showCraftingStatus('');
   try {
-    if (prompt && !name) {
-      // Generate name from prompt
-      showCraftingStatus('Generating scroll name...', '');
+    if (!name) {
+      showCraftingStatus('Generating scroll name...');
       name = await generateScrollName(prompt, profile);
       elements.scrollName.value = name;
-      // Also ensure prompt has {{text}} placeholder
-      if (!prompt.includes('{{text}}')) {
-        showCraftingStatus('Refining prompt...', '');
-        prompt = await rewriteExistingPrompt(prompt, profile);
-        elements.scrollPrompt.value = prompt;
-      }
-    } else if (name && !prompt) {
-      // Generate prompt from name
-      showCraftingStatus('Creating prompt template...', '');
-      prompt = await generateScrollPrompt(name, profile);
-      elements.scrollPrompt.value = prompt;
-    } else if (name && prompt && !prompt.includes('{{text}}')) {
-      // Has both but missing placeholder - rewrite prompt
-      showCraftingStatus('Refining prompt...', '');
-      prompt = await rewriteExistingPrompt(prompt, profile);
-      elements.scrollPrompt.value = prompt;
     }
+    if (!prompt) {
+      showCraftingStatus('Creating prompt template...');
+      prompt = await generateScrollPrompt(name, profile);
+    } else if (!prompt.includes('{{text}}')) {
+      showCraftingStatus('Refining prompt...');
+      prompt = await rewriteExistingPrompt(prompt, profile);
+    }
+    elements.scrollPrompt.value = prompt;
+
+    const now = Date.now();
+    const newScroll = {
+      id: 'scroll-' + now,
+      label: name,
+      mode,
+      prompt_template: prompt,
+      category: 'custom',
+      createdAt: now,
+      tags
+    };
+    await updateActions(actions => [...actions, newScroll]);
+    clearCraftingForm();
+    showShoinView('scrolls');
   } catch (error) {
-    console.error('[Kaguya Writer] Auto-generation failed:', error);
-    showCraftingStatus('Auto-generation failed. Please fill in manually.', 'error');
-    return;
+    showCraftingStatus(error.message, 'error');
+  } finally {
+    elements.craftScrollBtn.disabled = false;
   }
-  
-  // Final validation
-  if (!name || !prompt || !prompt.includes('{{text}}')) {
-    showCraftingStatus('Please complete all fields', 'error');
-    return;
-  }
-  
-  // Parse tags
-  const tags = tagsInput 
-    ? tagsInput.split(',').map(t => t.trim().toLowerCase()).filter(t => t)
-    : [];
-  
-  const now = Date.now();
-  const newScroll = {
-    id: 'scroll-' + now,
-    label: name,
-    mode,
-    prompt_template: prompt,
-    category: 'custom',
-    createdAt: now,
-    tags
-  };
-  
-  currentActions.push(newScroll);
-  await chrome.storage.local.set({ actions: currentActions });
-  
-  elements.scrollName.value = '';
-  elements.scrollPrompt.value = '';
-  elements.scrollTags.value = '';
-  
-  showShoinView('scrolls');
-  renderScrollsList();
-  showCraftingStatus('Scroll crafted successfully!', 'success');
-  chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
 }
 
 // Open edit scroll view
@@ -1488,8 +1066,12 @@ function openEditScroll(id) {
   elements.editScrollId.value = scroll.id;
   elements.editScrollName.value = scroll.label;
   elements.editScrollMode.value = scroll.mode;
-  elements.editScrollTags.value = scroll.tags ? scroll.tags.join(', ') : '';
+  elements.editScrollTags.value = Array.isArray(scroll.tags) ? scroll.tags.join(', ') : '';
   elements.editScrollPrompt.value = scroll.prompt_template;
+  elements.deleteScrollEdit.textContent = DEFAULT_ACTIONS.some(action => action.id === id)
+    ? 'Reset to Default'
+    : 'Delete Scroll';
+  showStatus(elements.editStatus, '', '', 'crafting-status');
   
   clearFieldError(elements.editScrollName);
   clearFieldError(elements.editScrollTags);
@@ -1531,75 +1113,47 @@ async function saveEditedScroll() {
     ? tagsInput.split(',').map(t => t.trim().toLowerCase()).filter(t => t)
     : [];
   
-  const index = currentActions.findIndex(a => a.id === id);
-  if (index !== -1) {
-    currentActions[index] = { 
-      ...currentActions[index], 
-      label: name, 
-      mode, 
-      prompt_template: prompt,
-      tags,
-      updatedAt: Date.now()
-    };
-    await chrome.storage.local.set({ actions: currentActions });
+  const updatedFields = { label: name, mode, prompt_template: prompt, tags, updatedAt: Date.now() };
+  try {
+    await updateActions(actions => actions.map(action => action.id === id ? { ...action, ...updatedFields } : action));
     showShoinView('scrolls');
-    renderScrollsList();
-    chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
+  } catch (error) {
+    showStatus(elements.editStatus, error.message, 'error', 'crafting-status');
   }
 }
 
-// Delete edited scroll
 async function deleteEditedScroll() {
-  const id = elements.editScrollId.value;
-  await deleteScroll(id);
-  showShoinView('scrolls');
+  if (await deleteScroll(elements.editScrollId.value)) showShoinView('scrolls');
 }
 
-// Toggle scroll hidden state
 async function toggleScrollHidden(id) {
-  const index = currentActions.findIndex(a => a.id === id);
-  if (index === -1) return;
-  
-  currentActions[index].hidden = !currentActions[index].hidden;
-  await chrome.storage.local.set({ actions: currentActions });
+  await updateActions(actions => actions.map(action => action.id === id ? { ...action, hidden: !action.hidden } : action));
   renderScrollsList();
-  chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
 }
 
-// Delete scroll (or reset to default for predefined scrolls)
 async function deleteScroll(id) {
-  const isDefault = DEFAULT_ACTIONS.find(d => d.id === id);
-  
-  if (isDefault) {
-    // Reset default scroll to original
-    if (!confirm(`Reset "${isDefault.label}" to its default settings?`)) return;
-    
-    const index = currentActions.findIndex(a => a.id === id);
-    if (index !== -1) {
-      currentActions[index] = { ...isDefault };
-      await chrome.storage.local.set({ actions: currentActions });
-      renderScrollsList();
-      chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
-    }
-  } else {
-    // Delete custom scroll
-    if (!confirm('Are you sure you want to delete this scroll?')) return;
-    
-    currentActions = currentActions.filter(a => a.id !== id);
-    await chrome.storage.local.set({ actions: currentActions });
-    renderScrollsList();
-    chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
-  }
+  if (!currentActions.some(action => action.id === id)) return false;
+  const defaults = cloneDefaultActions().find(action => action.id === id);
+  const question = defaults
+    ? `Reset "${defaults.label}" to its default settings?`
+    : 'Are you sure you want to delete this scroll?';
+  if (!confirm(question)) return false;
+
+  const updated = await updateActions(actions => {
+    if (!actions.some(action => action.id === id)) return actions;
+    return defaults
+      ? actions.map(action => action.id === id ? defaults : action)
+      : actions.filter(action => action.id !== id);
+  });
+  if (updated && elements.scrollsView.classList.contains('active')) renderScrollsList();
+  return updated;
 }
 
-// Reset all scrolls to defaults
 async function resetScrolls() {
   if (!confirm('Are you sure? This will reset all scrolls to defaults and delete your custom scrolls.')) return;
-  
-  currentActions = [...DEFAULT_ACTIONS];
-  await chrome.storage.local.set({ actions: currentActions });
+
+  await updateActions(cloneDefaultActions);
   renderScrollsList();
-  chrome.runtime.sendMessage({ type: 'REFRESH_MENUS' }).catch(() => {});
 }
 
 // ==================== ATTACHMENT HANDLING ====================
@@ -1626,241 +1180,176 @@ function triggerFileUpload(type) {
   }
 }
 
-// Handle file selection
-async function handleFileSelect(event, type) {
-  const file = event.target.files[0];
-  if (!file) return;
-  
-  if (type === 'image') {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const attachment = {
-        type: 'image',
-        data: e.target.result,
-        name: file.name
-      };
-      currentAttachments.push(attachment);
-      showAttachmentPreview();
-    };
-    reader.readAsDataURL(file);
-  } else if (type === 'pdf') {
-    showAttachmentPreview(file.name + ' (extracting...)');
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const text = await extractPDFText(arrayBuffer);
-      const attachment = {
-        type: 'pdf',
-        data: text,
-        name: file.name
-      };
-      currentAttachments.push(attachment);
-      showAttachmentPreview();
-    } catch (error) {
-      console.error('[Kaguya Writer] PDF extraction failed:', error);
-      showStatus(elements.chatStatus, 'Failed to extract PDF text', 'error');
-      // Fall back to raw data
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const attachment = {
-          type: 'pdf',
-          data: `[PDF file: ${file.name}]`,
-          name: file.name
-        };
-        currentAttachments.push(attachment);
-        showAttachmentPreview();
-      };
-      reader.readAsDataURL(file);
-    }
+const maxAttachmentBytes = 20 * 1024 * 1024;
+
+function handleFileSelect(event, type) {
+  for (const file of event.target.files) {
+    attachFile(file, type);
   }
-  
-  // Clear input for next selection
   event.target.value = '';
 }
 
-// Extract text from PDF using PDF.js
-async function extractPDFText(arrayBuffer) {
-  // Set worker source
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
-  
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  let fullText = '';
-  
-  // Extract text from all pages
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const textContent = await page.getTextContent();
-    const pageText = textContent.items.map(item => item.str).join(' ');
-    fullText += `\n--- Page ${i} ---\n${pageText}`;
-  }
-  
-  return fullText.trim();
+function handleImagePaste(event) {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const files = [...clipboard.files].filter(file => file.type.startsWith('image/'));
+  if (!files.length) return;
+  if (!clipboard.getData('text/plain')) event.preventDefault();
+  for (const file of files) attachFile(file, 'image');
 }
 
-// Attach current webpage content
-async function attachCurrentPage() {
-  hideAttachMenu();
-  
-  try {
-    // Get active tab
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) {
-      showStatus(elements.chatStatus, 'Cannot access current page', 'error');
-      return;
-    }
-    
-    // Execute script to get page content
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: () => {
-        const title = document.title;
-        const url = window.location.href;
-        // Get main content - prioritize article/main/content areas
-        const contentSelectors = [
-          'article',
-          'main',
-          '[role="main"]',
-          '.content',
-          '.article-content',
-          '#content'
-        ];
-        
-        let content = '';
-        for (const selector of contentSelectors) {
-          const el = document.querySelector(selector);
-          if (el) {
-            content = el.innerText.substring(0, 5000); // Limit to 5000 chars
-            break;
-          }
-        }
-        
-        // Fallback to body if no content found
-        if (!content) {
-          content = document.body.innerText.substring(0, 5000);
-        }
-        
-        return { title, url, content };
-      }
-    });
-    
-    if (results && results[0] && results[0].result) {
-      const { title, url, content } = results[0].result;
-      const attachment = {
-        type: 'page',
-        data: { title, url, content },
-        name: title || 'Current Page'
-      };
-      currentAttachments.push(attachment);
-      showAttachmentPreview();
-    }
-  } catch (error) {
-    console.error('[Kaguya Writer] Failed to attach page:', error);
-    showStatus(elements.chatStatus, 'Failed to attach page content', 'error');
-  }
-}
-
-// Show attachment preview
-function showAttachmentPreview() {
-  if (currentAttachments.length === 0) {
-    elements.attachmentPreview.classList.add('hidden');
-    return;
-  }
-  
-  const listEl = elements.attachmentsList;
-  listEl.innerHTML = '';
-  
-  for (let i = 0; i < currentAttachments.length; i++) {
-    const att = currentAttachments[i];
-    const icon = att.type === 'image' ? '🖼️' : att.type === 'pdf' ? '📄' : att.type === 'page' ? '🌐' : '📎';
-    
-    const itemEl = document.createElement('div');
-    itemEl.className = 'attachment-item';
-    itemEl.innerHTML = `
-      <span class="attachment-icon">${icon}</span>
-      <span class="attachment-name" title="${escapeHtml(att.name)}">${escapeHtml(att.name)}</span>
-      <button class="attachment-remove" data-index="${i}" title="Remove">✕</button>
-    `;
-    listEl.appendChild(itemEl);
-  }
-  
-  elements.attachmentPreview.classList.remove('hidden');
-  
-  // Attach remove handlers
-  listEl.querySelectorAll('.attachment-remove').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      const idx = parseInt(e.target.dataset.index, 10);
-      removeAttachment(idx);
-    });
+function readImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('Could not read the image.'));
+    reader.onabort = () => reject(new Error('Image reading was interrupted.'));
+    reader.readAsDataURL(file);
   });
 }
 
-// Remove single attachment by index
-function removeAttachment(index) {
-  if (index >= 0 && index < currentAttachments.length) {
-    currentAttachments.splice(index, 1);
+async function attachFile(file, type) {
+  if (file.size > maxAttachmentBytes) {
+    showChatStatus(`${file.name} exceeds the 20 MB limit.`, 'error');
+    return;
+  }
+  const attachment = { type, name: file.name || 'Pasted image', loading: true };
+  currentAttachments.push(attachment);
+  showAttachmentPreview();
+
+  try {
+    attachment.data = type === 'pdf'
+      ? await extractPDFText(await file.arrayBuffer())
+      : await readImageFile(file);
+    attachment.loading = false;
+  } catch (error) {
+    if (currentAttachments.includes(attachment)) {
+      currentAttachments = currentAttachments.filter(item => item !== attachment);
+      showChatStatus(`Could not attach ${attachment.name}: ${error.message}`, 'error');
+    }
+  } finally {
     showAttachmentPreview();
   }
 }
 
-// Clear all attachments
-function clearAttachment() {
-  currentAttachments = [];
-  elements.attachmentPreview.classList.add('hidden');
-  elements.attachmentsList.innerHTML = '';
+async function extractPDFText(arrayBuffer) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime?.getURL
+    ? chrome.runtime.getURL('pdf.worker.min.js')
+    : 'pdf.worker.min.js';
+  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false });
+  try {
+    const pdf = await loadingTask.promise;
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const textContent = await page.getTextContent();
+      const text = textContent.items.map(item => item.str).join(' ').trim();
+      if (text) pages.push(`--- Page ${i} ---\n${text}`);
+    }
+    if (!pages.length) throw new Error('The PDF contains no extractable text.');
+    return pages.join('\n\n');
+  } finally {
+    await loadingTask.destroy().catch(console.error);
+  }
 }
 
-// Smart rewrite prompt using AI
-async function smartRewritePrompt(textareaElement, buttonElement, statusElement, nameElement = null) {
-  const currentPrompt = textareaElement.value.trim();
-  const currentName = nameElement ? nameElement.value.trim() : '';
-  
-  // Get active profile for API
-  const profile = await getActiveProfile();
-  if (!profile.apiKey) {
-    if (statusElement) showCraftingStatus('Please configure an API profile first', 'error');
+async function extractPageContent(tabId) {
+  const response = await chrome.runtime.sendMessage({ type: 'EXTRACT_PAGE_CONTENT', tabId });
+  if (!response?.success) throw new Error(response?.error || 'Could not extract page content.');
+  const { content, title, url } = response;
+  return { content, title, url };
+}
+
+async function attachCurrentPage() {
+  hideAttachMenu();
+  const attachment = { type: 'page', name: 'Current page', loading: true };
+  currentAttachments.push(attachment);
+  showAttachmentPreview();
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    attachment.data = await extractPageContent(tab?.id);
+    attachment.name = attachment.data.title || attachment.name;
+    attachment.loading = false;
+  } catch (error) {
+    if (currentAttachments.includes(attachment)) {
+      currentAttachments = currentAttachments.filter(item => item !== attachment);
+      showChatStatus(error.message, 'error');
+    }
+  } finally {
+    showAttachmentPreview();
+  }
+}
+
+function showAttachmentPreview() {
+  elements.attachmentPreview.classList.toggle('hidden', currentAttachments.length === 0);
+  const list = elements.attachmentsList;
+  list.innerHTML = '';
+  for (const [index, attachment] of currentAttachments.entries()) {
+    const icon = { image: '🖼️', pdf: '📄', page: '🌐' }[attachment.type];
+    const label = attachment.loading ? `${attachment.name} (loading…)` : attachment.name;
+    const item = document.createElement('div');
+    item.className = `attachment-item${attachment.loading ? ' loading' : ''}`;
+    item.innerHTML = `
+      <span class="attachment-icon" aria-hidden="true">${icon}</span>
+      <span class="attachment-name" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+      ${attachment.loading ? '<span class="btn-spinner" aria-hidden="true"></span>' : ''}
+      <button class="attachment-remove" data-index="${index}" title="Remove" aria-label="Remove ${escapeHtml(attachment.name)}">✕</button>
+    `;
+    item.querySelector('.attachment-remove').addEventListener('click', event => {
+      currentAttachments.splice(Number(event.currentTarget.dataset.index), 1);
+      showAttachmentPreview();
+    });
+    list.appendChild(item);
+  }
+}
+
+function clearAttachment() {
+  currentAttachments = [];
+  showAttachmentPreview();
+}
+
+async function smartRewritePrompt(textareaElement, buttonElement, statusElement, nameElement) {
+  const prompt = textareaElement.value.trim();
+  const name = nameElement.value.trim();
+  const profile = getActiveProfile();
+  const status = (message, type = '') => showStatus(statusElement, message, type, 'crafting-status');
+  if (!isProfileConfigured(profile)) {
+    status(profileSetupMessage, 'error');
     return;
   }
-  
-  // Determine what to do based on what's filled in
-  const hasPrompt = currentPrompt.length > 0;
-  const hasName = currentName.length > 0;
-  
-  if (!hasPrompt && !hasName) {
-    if (statusElement) showCraftingStatus('Please enter a scroll name or prompt first', 'error');
+  if (!prompt && !name) {
+    status('Enter a scroll name or prompt first.', 'error');
     return;
   }
-  
-  // Show loading state
+
+  const editing = statusElement === elements.editStatus;
+  const editId = elements.editScrollId.value;
+  const formIsCurrent = () => editing
+    ? elements.editView.classList.contains('active') && elements.editScrollId.value === editId
+    : elements.craftingView.classList.contains('active');
+
   buttonElement.disabled = true;
   buttonElement.classList.add('breathing');
-  
   try {
-    // Always rewrite the prompt if it exists
-    if (hasPrompt) {
-      if (statusElement) showCraftingStatus('Rewriting...', '');
-      const rewrittenPrompt = await rewriteExistingPrompt(currentPrompt, profile);
-      textareaElement.value = rewrittenPrompt;
-      clearFieldError(textareaElement);
-      
-      // Generate name if empty
-      if (!hasName && nameElement) {
-        if (statusElement) showCraftingStatus('Generating name...', '');
-        const generatedName = await generateScrollName(rewrittenPrompt, profile);
-        nameElement.value = generatedName;
-        if (statusElement) showCraftingStatus('Prompt rewritten & name generated!', 'success');
-      } else {
-        if (statusElement) showCraftingStatus('Prompt rewritten!', 'success');
-      }
-    } else if (!hasPrompt && hasName) {
-      // Only name exists - generate prompt from name
-      if (statusElement) showCraftingStatus('Creating prompt...', '');
-      const generatedPrompt = await generateScrollPrompt(currentName, profile);
-      textareaElement.value = generatedPrompt;
-      clearFieldError(textareaElement);
-      if (statusElement) showCraftingStatus('Prompt created!', 'success');
+    status(prompt ? 'Rewriting...' : 'Creating prompt...');
+    const rewritten = prompt
+      ? await rewriteExistingPrompt(prompt, profile)
+      : await generateScrollPrompt(name, profile);
+    if (!formIsCurrent() || textareaElement.value.trim() !== prompt) return;
+    textareaElement.value = rewritten;
+    clearFieldError(textareaElement);
+
+    if (!name && !nameElement.value.trim()) {
+      status('Generating name...');
+      const generatedName = await generateScrollName(rewritten, profile);
+      if (!formIsCurrent()) return;
+      if (!nameElement.value.trim()) nameElement.value = generatedName;
+      clearFieldError(nameElement);
     }
+    status(prompt ? 'Prompt rewritten!' : 'Prompt created!', 'success');
   } catch (error) {
-    console.error('[Kaguya Writer] Smart rewrite error:', error);
-    if (statusElement) showCraftingStatus('Failed. Please try again.', 'error');
+    if (formIsCurrent()) status(error.message, 'error');
   } finally {
     buttonElement.disabled = false;
     buttonElement.classList.remove('breathing');
@@ -1876,30 +1365,11 @@ ${prompt}
 
 Output ONLY the name, nothing else:`;
 
-  const response = await fetch(profile.apiUrl, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${profile.apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      model: profile.model || 'gpt-4o',
-      messages: [
-        { role: 'system', content: 'You are a helpful assistant that creates concise, descriptive names for writing actions.' },
-        { role: 'user', content: namePrompt }
-      ],
-      temperature: 0.7,
-      max_tokens: 50
-    })
-  });
-  
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API error: ${error}`);
-  }
-  
-  const data = await response.json();
-  return data.choices[0].message.content.trim();
+  const result = await requestOpenAIChatCompletion(profile, [
+    { role: 'system', content: 'You create concise, descriptive names for writing actions.' },
+    { role: 'user', content: namePrompt }
+  ], { temperature: 0.7, maxTokens: 100 });
+  return result.trim();
 }
 
 // Generate a scroll prompt from a name
@@ -1911,31 +1381,12 @@ async function generateScrollPrompt(name, profile) {
 
 Output ONLY the prompt template, nothing else:`;
 
-  const response = await fetch(profile.apiUrl, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${profile.apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      model: profile.model || 'gpt-4o',
-      messages: [
-        { role: 'system', content: 'You are a prompt engineering expert. Create effective writing prompts.' },
-        { role: 'user', content: promptTemplate }
-      ],
-      temperature: 0.7,
-      max_tokens: 200
-    })
-  });
-  
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API error: ${error}`);
-  }
-  
-  const data = await response.json();
-  let generatedPrompt = data.choices[0].message.content.trim();
-  
+  const result = await requestOpenAIChatCompletion(profile, [
+    { role: 'system', content: 'You are a prompt engineering expert. Create effective writing prompts.' },
+    { role: 'user', content: promptTemplate }
+  ], { temperature: 0.7, maxTokens: 400 });
+  let generatedPrompt = result.trim();
+
   // Ensure {{text}} placeholder exists
   if (!generatedPrompt.includes('{{text}}')) {
     generatedPrompt += '\n\n{{text}}';
@@ -1945,7 +1396,7 @@ Output ONLY the prompt template, nothing else:`;
 }
 
 // Rewrite an existing prompt
-async function rewriteExistingPrompt(prompt, profile) {
+async function rewriteExistingPrompt(prompt, profile, signal) {
   const rewritePrompt = `Rewrite the following prompt to be clear and concise. Focus on:
 - Clarity and directness
 - No overly verbose instructions
@@ -1957,31 +1408,12 @@ ${prompt}
 
 Rewritten prompt (output ONLY the rewritten prompt, nothing else):`;
 
-  const response = await fetch(profile.apiUrl, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${profile.apiKey}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      model: profile.model || 'gpt-4o',
-      messages: [
-        { role: 'system', content: 'You are a prompt optimization assistant. Rewrite prompts to be clear, concise, and effective.' },
-        { role: 'user', content: rewritePrompt }
-      ],
-      temperature: 0.7,
-      max_tokens: 500
-    })
-  });
-  
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API error: ${error}`);
-  }
-  
-  const data = await response.json();
-  let rewrittenPrompt = data.choices[0].message.content.trim();
-  
+  const result = await requestOpenAIChatCompletion(profile, [
+    { role: 'system', content: 'You are a prompt optimization assistant. Rewrite prompts to be clear, concise, and effective.' },
+    { role: 'user', content: rewritePrompt }
+  ], { temperature: 0.7, maxTokens: 600, signal });
+  let rewrittenPrompt = result.trim();
+
   // Ensure {{text}} placeholder exists
   if (!rewrittenPrompt.includes('{{text}}')) {
     rewrittenPrompt += '\n\n{{text}}';
@@ -1992,156 +1424,141 @@ Rewritten prompt (output ONLY the rewritten prompt, nothing else):`;
 
 // ==================== CUSTOM INSTRUCTION MODAL ====================
 
-let customInstructionState = {
-  text: '',
-  isPageContent: false,
-  tabId: null
-};
+let customInstructionState = null;
+let customInstructionController = null;
 
 function showCustomInstructionModal(text, isPageContent, tabId) {
+  hideCustomInstructionModal();
   customInstructionState = { text, isPageContent, tabId };
-  
-  // Update context display
+
   if (isPageContent) {
     elements.modalContextIcon.textContent = '🌐';
     elements.modalContextText.textContent = 'Page content';
   } else if (text) {
     elements.modalContextIcon.textContent = '📝';
-    const preview = text.length > 50 ? text.substring(0, 50) + '...' : text;
+    const preview = text.length > 50 ? text.slice(0, 50) + '...' : text;
     elements.modalContextText.textContent = `Selected: "${preview}"`;
   } else {
     elements.modalContextIcon.textContent = '💬';
     elements.modalContextText.textContent = 'No text selected';
   }
-  
-  // Reset form
-  elements.customInstructionInput.value = '';
-  elements.customInstructionStatus.textContent = '';
-  elements.customInstructionStatus.className = 'status';
-  
-  // Show modal
+
   elements.customInstructionModal.classList.remove('hidden');
   elements.customInstructionInput.focus();
 }
 
+function setCustomInstructionBusy(busy, label = 'Ask') {
+  elements.submitCustomInstruction.disabled = busy;
+  elements.submitBtnText.textContent = label;
+  elements.submitBtnSpinner.classList.toggle('hidden', !busy);
+}
+
 function hideCustomInstructionModal() {
+  customInstructionController?.abort();
+  customInstructionController = null;
+  customInstructionState = null;
   elements.customInstructionModal.classList.add('hidden');
   elements.customInstructionInput.value = '';
-  elements.customInstructionStatus.textContent = '';
-  elements.submitBtnText.textContent = 'Ask';
-  elements.submitBtnSpinner.classList.add('hidden');
-  elements.submitCustomInstruction.disabled = false;
+  showStatus(elements.customInstructionStatus, '');
+  setCustomInstructionBusy(false);
 }
 
 async function handleCustomInstructionSubmit() {
+  if (!customInstructionState || customInstructionController) return;
+  const state = { ...customInstructionState };
   const instruction = elements.customInstructionInput.value.trim();
-  
+
   if (!instruction) {
-    showStatus(elements.customInstructionStatus, 'Please enter an instruction', 'error');
+    showStatus(elements.customInstructionStatus, 'Please enter an instruction.', 'error');
     return;
   }
-  
-  // Get profile for formatting
   const profile = getActiveProfile();
-  if (!profile || !profile.apiKey) {
-    showStatus(elements.customInstructionStatus, 'Please configure API key in Settings', 'error');
+  if (!isProfileConfigured(profile)) {
+    showStatus(elements.customInstructionStatus, profileSetupMessage, 'error');
     return;
   }
-  
-  // Show loading state
-  elements.submitCustomInstruction.disabled = true;
-  elements.submitBtnText.textContent = 'Formatting...';
-  elements.submitBtnSpinner.classList.remove('hidden');
-  showStatus(elements.customInstructionStatus, 'Formatting with Shoin...', 'loading');
-  
+
+  const controller = new AbortController();
+  customInstructionController = controller;
   try {
-    // Format the instruction using Shoin auto formatter
-    let formattedPrompt = await rewriteExistingPrompt(instruction, profile);
-    
-    // Ensure {{text}} placeholder exists
-    if (!formattedPrompt.includes('{{text}}')) {
-      formattedPrompt += '\n\n{{text}}';
+    if (state.isPageContent && !state.text) {
+      setCustomInstructionBusy(true, 'Reading page...');
+      showStatus(elements.customInstructionStatus, 'Extracting page text...', 'loading');
+      const { content } = await extractPageContent(state.tabId);
+      controller.signal.throwIfAborted();
+      state.text = content;
     }
-    
-    // Create ephemeral action (always create mode — chat)
-    const ephemeralAction = {
-      id: 'ephemeral-' + Date.now(),
-      label: 'Ask about this',
-      prompt_template: formattedPrompt,
-      mode: 'create',
-      category: 'custom',
-      createdAt: Date.now(),
-      tags: ['custom', 'ephemeral']
-    };
-    
+
+    setCustomInstructionBusy(true, 'Formatting...');
+    showStatus(elements.customInstructionStatus, 'Formatting with Shoin...', 'loading');
+    const prompt = await rewriteExistingPrompt(instruction, profile, controller.signal);
+    controller.signal.throwIfAborted();
+
+    customInstructionController = null;
     hideCustomInstructionModal();
-    
-    // Always handle as create mode — send to chat
-    const text = customInstructionState.text || '';
-    handleIncomingAction(ephemeralAction, text, customInstructionState.isPageContent);
+    await handleIncomingAction({ prompt_template: prompt }, state.text, state.isPageContent, instruction);
   } catch (error) {
-    console.error('[Kaguya Writer] Custom instruction error:', error);
-    showStatus(elements.customInstructionStatus, 'Formatting failed: ' + error.message, 'error');
-    elements.submitCustomInstruction.disabled = false;
-    elements.submitBtnText.textContent = 'Ask';
-    elements.submitBtnSpinner.classList.add('hidden');
+    if (customInstructionController === controller) {
+      showStatus(elements.customInstructionStatus, error.message, 'error', 'status', 0);
+    }
+  } finally {
+    if (customInstructionController === controller) {
+      customInstructionController = null;
+      setCustomInstructionBusy(false);
+    }
   }
 }
 
-// ==================== MESSAGE HANDLER ====================
+const panelMessageTypes = new Set(['ACTION_CREATE', 'SHOW_CUSTOM_INSTRUCTION', 'STREAM_ERROR']);
 
-// Setup message listener for communication with background
+async function acceptPanelMessage(message) {
+  if (!panelMessageTypes.has(message.type) || message.windowId !== panelWindowId || !message.deliveryId) {
+    return { received: false };
+  }
+  const ack = await chrome.runtime.sendMessage({
+    type: 'ACK_PANEL_MESSAGE',
+    windowId: panelWindowId,
+    deliveryId: message.deliveryId
+  });
+  if (ack?.error) throw new Error(ack.error);
+  if (!ack?.received) return { received: false };
+
+  if (message.type === 'ACTION_CREATE') {
+    handleIncomingAction(message.action, message.text, message.isPageContent).catch(error => {
+      showChatStatus(error.message, 'error');
+    });
+  } else if (message.type === 'SHOW_CUSTOM_INSTRUCTION') {
+    showCustomInstructionModal(message.text, message.isPageContent, message.tabId);
+  } else {
+    switchTab('chat');
+    showChatStatus(message.error, 'error');
+  }
+  return { received: true };
+}
+
 function setupMessageListener() {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    try {
-      switch (message.type) {
-        case 'ACTION_CREATE':
-          handleIncomingAction(message.action, message.text, message.isPageContent);
-          break;
-          
-        case 'ACTION_REWRITE':
-          handleIncomingAction(message.action, message.text, false);
-          break;
-          
-        case 'SHOW_CUSTOM_INSTRUCTION':
-          showCustomInstructionModal(message.text, message.isPageContent, message.tabId);
-          break;
-          
-        case 'STREAM_ERROR':
-          addMessage('assistant', `Error: ${message.error}`);
-          showChatStatus('', '');
-          break;
-      }
-      sendResponse({ received: true });
-    } catch (error) {
-      console.error('[Kaguya Writer] Message handling error:', error);
+    if (!panelMessageTypes.has(message.type) || message.windowId !== panelWindowId) return;
+    acceptPanelMessage(message).then(sendResponse).catch(error => {
+      showChatStatus(error.message, 'error');
       sendResponse({ received: false, error: error.message });
-    }
+    });
     return true;
   });
 }
 
-// ==================== UTILITIES ====================
-
-// Helper: Show status
-function showStatus(element, message, type) {
+function showStatus(element, message, type = '', baseClass = 'status', duration = 3000) {
+  clearTimeout(statusTimers.get(element));
+  statusTimers.delete(element);
   element.textContent = message;
-  element.className = `status ${type}`;
-  
-  if (type === 'success' || type === 'error') {
-    setTimeout(() => {
+  element.className = type ? `${baseClass} ${type}` : baseClass;
+  if (duration && (type === 'success' || type === 'error')) {
+    statusTimers.set(element, setTimeout(() => {
       element.textContent = '';
-      element.className = 'status';
-    }, 3000);
+      element.className = baseClass;
+      statusTimers.delete(element);
+    }, duration));
   }
 }
 
-// Helper: Escape HTML
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-// Initialize
-init();
+init().catch(error => showChatStatus(error.message, 'error'));

@@ -1,518 +1,414 @@
 // Kaguya Writer - Content Script
+(() => {
+  if (window.__kaguyaWriterContentLoaded) return;
+  window.__kaguyaWriterContentLoaded = true;
 
-// Track generating state
-let generatingToast = null;
-let generatingInterval = null;
+  let generatingToast = null;
+  let generatingInterval = null;
+  let toastHideTimer = null;
 
-// Listen for messages from background script
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type === 'REPLACE_TEXT') {
-    handleTextReplacement(message.newText, message.originalText)
-      .then(success => {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    switch (message.type) {
+      case 'REPLACE_TEXT':
+        handleTextReplacement(message.newText, message.originalText)
+          .then(success => sendResponse({ success }))
+          .catch(error => {
+            showToast('Error: ' + error.message, 'error');
+            sendResponse({ success: false, error: error.message });
+          })
+          .finally(() => hideGeneratingToast());
+        return true;
+      case 'SHOW_TOAST':
+        showToast(message.message, 'info', message.duration || 3000);
+        sendResponse({ success: true });
+        break;
+      case 'GENERATING_START':
+        showGeneratingToast();
+        sendResponse({ success: true });
+        break;
+      case 'GENERATING_END':
         hideGeneratingToast();
-        sendResponse({ success });
-      })
-      .catch(error => {
-        console.error('[Kaguya Writer] Replacement error:', error);
-        hideGeneratingToast();
-        showToast('Error: ' + error.message, 'error');
-        sendResponse({ success: false, error: error.message });
-      });
-    return true;
-  } else if (message.type === 'SHOW_TOAST') {
-    showToast(message.message, 'info', message.duration || 3000);
-    sendResponse({ success: true });
-  } else if (message.type === 'GENERATING_START') {
-    showGeneratingToast();
-    sendResponse({ success: true });
-  } else if (message.type === 'GENERATING_CHUNK') {
-    updateGeneratingToast();
-    sendResponse({ success: true });
-  } else if (message.type === 'GENERATING_END') {
-    hideGeneratingToast();
-    sendResponse({ success: true });
-  } else if (message.type === 'GET_PAGE_CONTENT') {
-    try {
-      const content = extractPageContent();
-      sendResponse({ success: true, content });
-    } catch (error) {
-      console.error('[Kaguya Writer] Content extraction error:', error);
-      sendResponse({ success: false, error: error.message });
+        sendResponse({ success: true });
+        break;
+      case 'GET_PAGE_CONTENT':
+        try {
+          sendResponse({
+            success: true,
+            content: extractPageContent(),
+            title: document.title || '',
+            url: window.location.href
+          });
+        } catch (error) {
+          sendResponse({ success: false, error: error.message });
+        }
+        break;
     }
-    return true;
-  }
-});
+  });
 
-// Handle text replacement
-async function handleTextReplacement(newText, originalText) {
-  const selection = window.getSelection();
-  
-  // Only proceed with selection-based methods if we have an active selection
-  if (selection.rangeCount > 0) {
-    const range = selection.getRangeAt(0);
-    
-    // Try primary method: document.execCommand
+  function isEditableTextControl(element) {
+    return Boolean(element && !element.disabled && !element.readOnly &&
+      (element.localName === 'textarea' ||
+        (element.localName === 'input' && ['text', 'search', 'url', 'tel', 'password', 'email'].includes(element.type))));
+  }
+
+  function isEditableElement(element) {
+    if (!element) return false;
+    if (element.isContentEditable) return true;
+    return document.designMode.toLowerCase() === 'on' && !element.closest('[contenteditable="false"]');
+  }
+
+  function insertTextWithUndo(text) {
     try {
-      selection.removeAllRanges();
-      selection.addRange(range);
-      
-      const success = document.execCommand('insertText', false, newText);
-      
-      if (success) {
-        console.log('[Kaguya Writer] Text replaced via execCommand');
-        showToast('Text replaced successfully!', 'success');
+      return document.execCommand('insertText', false, text);
+    } catch {
+      return false;
+    }
+  }
+
+  function replaceInTextControl(element, start, end, newText) {
+    const supportsSelection = element.selectionStart != null;
+    if (supportsSelection) {
+      element.setSelectionRange(start, end);
+      if (insertTextWithUndo(newText)) return;
+    }
+
+    if (supportsSelection && typeof element.setRangeText === 'function') {
+      element.setRangeText(newText, start, end, 'end');
+    } else {
+      element.value = element.value.slice(0, start) + newText + element.value.slice(end);
+      if (supportsSelection) element.setSelectionRange(start + newText.length, start + newText.length);
+    }
+    element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function replaceInEditableElement(element, range, selection, newText) {
+    const active = document.activeElement;
+    if ((active?.contains(element) || document.designMode.toLowerCase() === 'on') && insertTextWithUndo(newText)) return;
+
+    const fragment = document.createDocumentFragment();
+    newText.split(/\r?\n/).forEach((line, index) => {
+      if (index) fragment.append(document.createElement('br'));
+      fragment.append(document.createTextNode(line));
+    });
+    const lastNode = fragment.lastChild;
+    range.deleteContents();
+    range.insertNode(fragment);
+    range.setStartAfter(lastNode);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  }
+
+  async function handleTextReplacement(newText, originalText) {
+    const active = document.activeElement;
+    const activeIsTextControl = isEditableTextControl(active);
+
+    if (activeIsTextControl) {
+      const { selectionStart: start, selectionEnd: end } = active;
+      if (start != null && end != null && start !== end &&
+          (!originalText || active.value.slice(start, end) === originalText)) {
+        replaceInTextControl(active, start, end, newText);
+        showToast('Text replaced!', 'success');
         return true;
       }
-    } catch (e) {
-      console.warn('[Kaguya Writer] execCommand failed:', e);
     }
-    
-    // Fallback: Try to find and replace in active element
-    const activeElement = document.activeElement;
-    
-    if (activeElement && isEditableElement(activeElement)) {
-      try {
-        if (replaceInEditableElement(activeElement, range, newText)) {
-          console.log('[Kaguya Writer] Text replaced in editable element');
-          showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
-          return true;
-        }
-      } catch (e) {
-        console.warn('[Kaguya Writer] Editable element replacement failed:', e);
+
+    const selection = window.getSelection();
+    if (!activeIsTextControl && selection?.rangeCount && !selection.isCollapsed &&
+        (!originalText || selection.toString() === originalText)) {
+      const range = selection.getRangeAt(0);
+      const nodeElement = node => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      const editable = nodeElement(range.commonAncestorContainer);
+      if (isEditableElement(editable) && isEditableElement(nodeElement(range.startContainer)) &&
+          isEditableElement(nodeElement(range.endContainer))) {
+        const editor = active?.isContentEditable && active.contains(editable) ? active : editable;
+        replaceInEditableElement(editor, range, selection, newText);
+        showToast('Text replaced!', 'success');
+        return true;
       }
     }
-  }
-  
-  // If selection was lost (e.g. side panel stole focus), search for original text in DOM
-  if (originalText) {
+
+    if (activeIsTextControl && originalText) {
+      const start = active.value.indexOf(originalText);
+      if (start !== -1 && active.value.indexOf(originalText, start + 1) === -1) {
+        replaceInTextControl(active, start, start + originalText.length, newText);
+        showToast('Text replaced!', 'success');
+        return true;
+      }
+    }
+
     try {
-      // Search editable elements first
-      const editableElements = document.querySelectorAll('input, textarea, [contenteditable="true"]');
-      for (const el of editableElements) {
-        const text = el.value || el.textContent || '';
-        const idx = text.indexOf(originalText);
-        if (idx !== -1) {
-          if (el.value !== undefined) {
-            el.value = text.substring(0, idx) + newText + text.substring(idx + originalText.length);
-          } else {
-            el.textContent = text.substring(0, idx) + newText + text.substring(idx + originalText.length);
-          }
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          console.log('[Kaguya Writer] Text replaced via DOM search (editable)');
-          showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
-          return true;
-        }
-      }
-      
-      // Search all text nodes in the document
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
-      let node;
-      while (node = walker.nextNode()) {
-        const text = node.textContent;
-        const idx = text.indexOf(originalText);
-        if (idx !== -1) {
-          const newNode = document.createTextNode(
-            text.substring(0, idx) + newText + text.substring(idx + originalText.length)
-          );
-          node.parentNode.replaceChild(newNode, node);
-          console.log('[Kaguya Writer] Text replaced via DOM search (text node)');
-          showToast('Text replaced! Use Ctrl+Z to undo if needed.', 'success');
-          return true;
-        }
-      }
-    } catch (e) {
-      console.warn('[Kaguya Writer] DOM search replacement failed:', e);
+      await copyResult(newText);
+      showToast('Result copied! Paste with Ctrl+V to insert.', 'info', 5000);
+      return true;
+    } catch (error) {
+      console.error('[Kaguya Writer] Clipboard fallback failed:', error);
+      showToast('Could not replace text or copy the result. Please try again.', 'error', 5000);
+      return false;
     }
   }
-  
-  // Fallback: Copy to clipboard and show toast
-  try {
-    await navigator.clipboard.writeText(newText);
-    showToast('Result copied! Paste with Ctrl+V to insert.', 'info', 5000);
-    return true;
-  } catch (e) {
-    console.error('[Kaguya Writer] Clipboard fallback failed:', e);
-    showToast('Could not replace text. Please try again.', 'error', 5000);
-    return false;
+
+  async function copyResult(text) {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+
+    const previousFocus = document.activeElement;
+    const selection = window.getSelection();
+    const ranges = Array.from({ length: selection?.rangeCount || 0 }, (_, i) => selection.getRangeAt(i).cloneRange());
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position: fixed; left: -10000px; top: 0;';
+    document.body.append(field);
+    try {
+      field.select();
+      if (!document.execCommand('copy')) throw new Error('Clipboard access was denied.');
+    } finally {
+      field.remove();
+      previousFocus?.focus({ preventScroll: true });
+      selection?.removeAllRanges();
+      ranges.forEach(range => selection.addRange(range));
+    }
   }
-}
 
-// Show generating toast with spinner
-function showGeneratingToast() {
-  // Remove existing toast first
-  hideGeneratingToast();
-  
-  const toast = document.createElement('div');
-  toast.id = 'kaguya-writer-generating';
-  
-  // Spinner + text
-  toast.innerHTML = `
-    <span class="kaguya-spinner"></span>
-    <span class="kaguya-text">Rewriting</span>
-  `;
-  
-  toast.style.cssText = `
-    position: fixed;
-    bottom: 24px;
-    right: 24px;
-    background: rgba(100, 200, 255, 0.08);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    border: 1px solid rgba(100, 220, 255, 0.2);
-    border-radius: 16px;
-    color: #64dcff;
-    padding: 16px 24px;
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-    font-size: 14px;
-    font-weight: 500;
-    z-index: 2147483647;
-    box-shadow: 0 4px 20px rgba(100, 200, 255, 0.15), 0 8px 32px rgba(0, 0, 0, 0.3);
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    animation: kaguya-toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-    letter-spacing: 0.01em;
-  `;
-  
-  // Add spinner styles if not present
-  if (!document.getElementById('kaguya-writer-styles')) {
-    const style = document.createElement('style');
-    style.id = 'kaguya-writer-styles';
-    style.textContent = `
-      @keyframes kaguya-toast-in {
-        from { transform: translateY(100px) scale(0.95); opacity: 0; }
-        to { transform: translateY(0) scale(1); opacity: 1; }
-      }
-      @keyframes kaguya-toast-out {
-        from { transform: translateY(0) scale(1); opacity: 1; }
-        to { transform: translateY(100px) scale(0.95); opacity: 0; }
-      }
-      @keyframes toast-in {
-        from { transform: translateY(100px) scale(0.95); opacity: 0; }
-        to { transform: translateY(0) scale(1); opacity: 1; }
-      }
-      @keyframes toast-out {
-        from { transform: translateY(0) scale(1); opacity: 1; }
-        to { transform: translateY(100px) scale(0.95); opacity: 0; }
-      }
-      @keyframes kaguya-spin {
-        to { transform: rotate(360deg); }
-      }
-      .kaguya-spinner {
-        display: inline-block;
-        width: 18px;
-        height: 18px;
-        border: 2px solid rgba(100, 220, 255, 0.2);
-        border-top-color: #64dcff;
-        border-radius: 50%;
-        animation: kaguya-spin 0.8s linear infinite;
-        box-shadow: 0 0 10px rgba(100, 200, 255, 0.3);
-      }
-      .kaguya-dots::after {
-        content: '';
-        animation: kaguya-dots 1.5s steps(4, end) infinite;
-      }
-      @keyframes kaguya-dots {
-        0% { content: ''; }
-        25% { content: '.'; }
-        50% { content: '..'; }
-        75% { content: '...'; }
-        100% { content: ''; }
-      }
-    `;
-    document.head.appendChild(style);
-  }
-  
-  document.body.appendChild(toast);
-  generatingToast = toast;
-  
-  // Animate dots
-  const textEl = toast.querySelector('.kaguya-text');
-  let dots = 0;
-  generatingInterval = setInterval(() => {
-    dots = (dots + 1) % 4;
-    textEl.textContent = 'Rewriting' + '.'.repeat(dots);
-  }, 400);
-}
-
-// Update generating toast (optional progress indicator)
-function updateGeneratingToast() {
-  // Could be used to show progress if we had token counts
-  // For now, the animated dots show activity
-}
-
-// Hide generating toast
-function hideGeneratingToast() {
-  if (generatingInterval) {
+  function hideGeneratingToast(immediate = false) {
     clearInterval(generatingInterval);
     generatingInterval = null;
-  }
-  
-  if (generatingToast) {
-    generatingToast.style.animation = 'kaguya-toast-out 0.3s ease forwards';
-    setTimeout(() => {
-      if (generatingToast) {
-        generatingToast.remove();
-        generatingToast = null;
-      }
-    }, 300);
-  }
-}
-
-// Check if element is editable
-function isEditableElement(element) {
-  const tagName = element.tagName.toLowerCase();
-  
-  // Input fields
-  if (tagName === 'input' || tagName === 'textarea') {
-    return !element.disabled && !element.readOnly;
-  }
-  
-  // Content editable
-  if (element.isContentEditable) {
-    return true;
-  }
-  
-  // Check for common rich text editor classes/attributes
-  const editorClasses = [
-    'ql-editor',      // Quill
-    'ProseMirror',    // ProseMirror
-    'tox-edit-area',  // TinyMCE
-    'ck-content',     // CKEditor
-    'editor',         // Generic
-    'editable'
-  ];
-  
-  const classList = element.className;
-  if (typeof classList === 'string') {
-    for (const cls of editorClasses) {
-      if (classList.includes(cls)) return true;
+    const toastToRemove = generatingToast;
+    generatingToast = null;
+    if (!toastToRemove) return;
+    if (immediate) {
+      toastToRemove.remove();
+    } else {
+      toastToRemove.style.animation = 'kaguya-toast-out 0.3s ease forwards';
+      setTimeout(() => toastToRemove.remove(), 300);
     }
   }
-  
-  return false;
-}
 
-// Replace text in editable element
-function replaceInEditableElement(element, range, newText) {
-  const tagName = element.tagName.toLowerCase();
-  
-  // For input/textarea elements
-  if (tagName === 'input' || tagName === 'textarea') {
-    const start = element.selectionStart;
-    const end = element.selectionEnd;
-    const value = element.value;
-    
-    if (start !== undefined && end !== undefined) {
-      element.value = value.substring(0, start) + newText + value.substring(end);
-      
-      // Update cursor position
-      const newCursor = start + newText.length;
-      element.setSelectionRange(newCursor, newCursor);
-      
-      // Trigger input event
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      
-      return true;
-    }
+  // Show generating toast with spinner
+  function showGeneratingToast() {
+    if (!document.body) return;
+    hideGeneratingToast(true);
+    ensureStylesInjected();
+
+    const toast = document.createElement('div');
+    toast.id = 'kaguya-writer-generating';
+
+    // Spinner + text
+    toast.innerHTML = `
+      <span class="kaguya-spinner"></span>
+      <span class="kaguya-text">Rewriting</span>
+    `;
+
+    toast.style.cssText = `
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: rgba(100, 200, 255, 0.08);
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border: 1px solid rgba(100, 220, 255, 0.2);
+      border-radius: 16px;
+      color: #64dcff;
+      padding: 16px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+      font-size: 14px;
+      font-weight: 500;
+      z-index: 2147483647;
+      box-shadow: 0 4px 20px rgba(100, 200, 255, 0.15), 0 8px 32px rgba(0, 0, 0, 0.3);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      animation: kaguya-toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      letter-spacing: 0.01em;
+    `;
+
+    document.body.appendChild(toast);
+    generatingToast = toast;
+
+    // Animate dots
+    const textEl = toast.querySelector('.kaguya-text');
+    let dots = 0;
+    generatingInterval = setInterval(() => {
+      dots = (dots + 1) % 4;
+      textEl.textContent = 'Rewriting' + '.'.repeat(dots);
+    }, 400);
   }
-  
-  // For content editable and rich text editors
-  if (element.isContentEditable || document.designMode === 'on') {
-    // Try to use the range directly
-    try {
-      range.deleteContents();
-      
-      // Create text node or parse HTML if needed
-      let newNode;
-      if (newText.includes('<') && newText.includes('>')) {
-        // If text contains HTML, parse it
-        const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = newText;
-        const fragment = document.createDocumentFragment();
-        while (tempDiv.firstChild) {
-          fragment.appendChild(tempDiv.firstChild);
+
+  function ensureStylesInjected() {
+    if (!document.getElementById('kaguya-writer-styles')) {
+      const style = document.createElement('style');
+      style.id = 'kaguya-writer-styles';
+      style.textContent = `
+        @keyframes kaguya-toast-in {
+          from { transform: translateY(100px) scale(0.95); opacity: 0; }
+          to { transform: translateY(0) scale(1); opacity: 1; }
         }
-        newNode = fragment;
-      } else {
-        newNode = document.createTextNode(newText);
+        @keyframes kaguya-toast-out {
+          from { transform: translateY(0) scale(1); opacity: 1; }
+          to { transform: translateY(100px) scale(0.95); opacity: 0; }
+        }
+        @keyframes toast-in {
+          from { transform: translateY(100px) scale(0.95); opacity: 0; }
+          to { transform: translateY(0) scale(1); opacity: 1; }
+        }
+        @keyframes toast-out {
+          from { transform: translateY(0) scale(1); opacity: 1; }
+          to { transform: translateY(100px) scale(0.95); opacity: 0; }
+        }
+        @keyframes kaguya-spin {
+          to { transform: rotate(360deg); }
+        }
+        .kaguya-spinner {
+          display: inline-block;
+          width: 18px;
+          height: 18px;
+          border: 2px solid rgba(100, 220, 255, 0.2);
+          border-top-color: #64dcff;
+          border-radius: 50%;
+          animation: kaguya-spin 0.8s linear infinite;
+          box-shadow: 0 0 10px rgba(100, 200, 255, 0.3);
+        }
+        .kaguya-dots::after {
+          content: '';
+          animation: kaguya-dots 1.5s steps(4, end) infinite;
+        }
+        @keyframes kaguya-dots {
+          0% { content: ''; }
+          25% { content: '.'; }
+          50% { content: '..'; }
+          75% { content: '...'; }
+          100% { content: ''; }
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+  }
+
+  // Show toast notification - Liquid Glass style
+  function showToast(message, type = 'info', duration = 3000) {
+    if (!document.body) return;
+    ensureStylesInjected();
+    clearTimeout(toastHideTimer);
+    // Remove existing toast
+    const existing = document.getElementById('kaguya-writer-toast');
+    if (existing) {
+      existing.remove();
+    }
+
+    // Create toast element
+    const toast = document.createElement('div');
+    toast.id = 'kaguya-writer-toast';
+    toast.textContent = message;
+
+    // Glass morphism colors based on type
+    const glassStyles = {
+      success: {
+        bg: 'rgba(100, 255, 150, 0.12)',
+        border: 'rgba(100, 255, 150, 0.25)',
+        glow: '0 4px 20px rgba(100, 255, 150, 0.15)',
+        text: '#6bff9e'
+      },
+      info: {
+        bg: 'rgba(100, 200, 255, 0.12)',
+        border: 'rgba(100, 220, 255, 0.25)',
+        glow: '0 4px 20px rgba(100, 200, 255, 0.15)',
+        text: '#64dcff'
+      },
+      error: {
+        bg: 'rgba(255, 100, 100, 0.12)',
+        border: 'rgba(255, 100, 100, 0.25)',
+        glow: '0 4px 20px rgba(255, 100, 100, 0.15)',
+        text: '#ff6b6b'
       }
-      
-      range.insertNode(newNode);
-      
-      // Move cursor to end
-      range.collapse(false);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      
-      return true;
-    } catch (e) {
-      console.warn('[Kaguya Writer] Range replacement failed:', e);
-    }
-  }
-  
-  return false;
-}
+    };
 
-// Show toast notification - Liquid Glass style
-function showToast(message, type = 'info', duration = 3000) {
-  // Remove existing toast
-  const existing = document.getElementById('kaguya-writer-toast');
-  if (existing) {
-    existing.remove();
-  }
-  
-  // Create toast element
-  const toast = document.createElement('div');
-  toast.id = 'kaguya-writer-toast';
-  toast.textContent = message;
-  
-  // Glass morphism colors based on type
-  const glassStyles = {
-    success: {
-      bg: 'rgba(100, 255, 150, 0.12)',
-      border: 'rgba(100, 255, 150, 0.25)',
-      glow: '0 4px 20px rgba(100, 255, 150, 0.15)',
-      text: '#6bff9e'
-    },
-    info: {
-      bg: 'rgba(100, 200, 255, 0.12)',
-      border: 'rgba(100, 220, 255, 0.25)',
-      glow: '0 4px 20px rgba(100, 200, 255, 0.15)',
-      text: '#64dcff'
-    },
-    error: {
-      bg: 'rgba(255, 100, 100, 0.12)',
-      border: 'rgba(255, 100, 100, 0.25)',
-      glow: '0 4px 20px rgba(255, 100, 100, 0.15)',
-      text: '#ff6b6b'
-    }
-  };
-  
-  const style = glassStyles[type] || glassStyles.info;
-  
-  toast.style.cssText = `
-    position: fixed;
-    bottom: 24px;
-    right: 24px;
-    background: ${style.bg};
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    border: 1px solid ${style.border};
-    border-radius: 16px;
-    color: ${style.text};
-    padding: 16px 24px;
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-    font-size: 14px;
-    font-weight: 500;
-    z-index: 2147483647;
-    box-shadow: ${style.glow}, 0 8px 32px rgba(0, 0, 0, 0.3);
-    animation: toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-    max-width: 320px;
-    word-wrap: break-word;
-    letter-spacing: 0.01em;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-  `;
-  
-  document.body.appendChild(toast);
-  
-  // Auto remove with smooth exit
-  setTimeout(() => {
-    toast.style.animation = 'toast-out 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards';
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
-}
+    const style = glassStyles[type] || glassStyles.info;
 
-// Extract main content from the webpage
-function extractPageContent() {
-  // Try to find main content area using common selectors
-  const contentSelectors = [
-    'article',
-    'main',
-    '[role="main"]',
-    '.content',
-    '.post-content',
-    '.entry-content',
-    '.article-content',
-    '#content',
-    '#main-content'
-  ];
-  
-  let mainContent = null;
-  
-  // Try each selector
-  for (const selector of contentSelectors) {
-    const element = document.querySelector(selector);
-    if (element) {
-      mainContent = element;
-      break;
-    }
-  }
-  
-  // If no main content found, use body but try to clean it up
-  const contentElement = mainContent || document.body;
-  
-  // Clone the element to avoid modifying the page
-  const clone = contentElement.cloneNode(true);
-  
-  // Remove unwanted elements
-  const unwantedSelectors = [
-    'script',
-    'style',
-    'nav',
-    'header',
-    'footer',
-    'aside',
-    '[role="navigation"]',
-    '[role="complementary"]',
-    '.sidebar',
-    '.menu',
-    '.navigation',
-    '.ads',
-    '.advertisement',
-    '.social-share',
-    '.comments',
-    '.related-posts',
-    '.tag-cloud',
-    'iframe',
-    'button',
-    'input',
-    'select',
-    'textarea'
-  ];
-  
-  for (const selector of unwantedSelectors) {
-    const elements = clone.querySelectorAll(selector);
-    elements.forEach(el => el.remove());
-  }
-  
-  // Get text content
-  let text = clone.textContent || '';
-  
-  // Clean up whitespace
-  text = text.replace(/\s+/g, ' ').trim();
-  
-  // Add page title and metadata
-  const title = document.title || '';
-  const url = window.location.href;
-  const description = document.querySelector('meta[name="description"]')?.content || '';
-  
-  let result = '';
-  if (title) {
-    result += `Title: ${title}\n`;
-  }
-  if (description && description !== title) {
-    result += `Description: ${description}\n`;
-  }
-  if (result) {
-    result += `URL: ${url}\n\n`;
-  }
-  result += text;
-  
-  return result;
-}
+    toast.style.cssText = `
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: ${style.bg};
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border: 1px solid ${style.border};
+      border-radius: 16px;
+      color: ${style.text};
+      padding: 16px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+      font-size: 14px;
+      font-weight: 500;
+      z-index: 2147483647;
+      box-shadow: ${style.glow}, 0 8px 32px rgba(0, 0, 0, 0.3);
+      animation: toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+      max-width: 320px;
+      word-wrap: break-word;
+      letter-spacing: 0.01em;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+    `;
 
-// Log initialization
-console.log('[Kaguya Writer] Content script loaded');
+    document.body.appendChild(toast);
+
+    // Auto remove with smooth exit
+    toastHideTimer = setTimeout(() => {
+      toastHideTimer = null;
+      toast.style.animation = 'toast-out 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards';
+      setTimeout(() => toast.remove(), 300);
+    }, duration);
+  }
+
+
+  function extractPageContent() {
+    if (!document.body) return '';
+
+    const contentSelectors = [
+      'article', 'main', '[role="main"]', '.content', '.post-content',
+      '.entry-content', '.article-content', '#content', '#main-content'
+    ];
+    const unwanted = [
+      'script', 'style', 'nav', 'header', 'footer', 'aside', '[role="navigation"]',
+      '[role="complementary"]', '.sidebar', '.menu', '.navigation', '.ads',
+      '.advertisement', '.social-share', '.comments', '.related-posts', '.tag-cloud',
+      'iframe', 'button', 'input', 'select', 'textarea', 'noscript', 'template',
+      'svg', '[hidden]', '[aria-hidden="true"]', '#kaguya-writer-toast', '#kaguya-writer-generating'
+    ].join(', ');
+    const blocks = 'p, div, h1, h2, h3, h4, h5, h6, li, tr, br, section, article, blockquote, pre, td, th';
+
+    function cleanText(element) {
+      if (element.closest(unwanted)) return '';
+      const clone = element.cloneNode(true);
+      clone.querySelectorAll(unwanted).forEach(node => node.remove());
+      clone.querySelectorAll(blocks).forEach(node => {
+        node.before('\n');
+        node.after('\n');
+      });
+      return clone.textContent
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ *\n */g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
+
+    let text = '';
+    for (const selector of contentSelectors) {
+      for (const candidate of document.querySelectorAll(selector)) {
+        const candidateText = cleanText(candidate);
+        if (candidateText.length >= 100) {
+          text = candidateText;
+          break;
+        }
+      }
+      if (text) break;
+    }
+    if (!text) text = cleanText(document.body);
+
+    const maxLength = 20000;
+    return text.length > maxLength ? text.slice(0, maxLength) + '\n\n[Page content truncated due to length...]' : text;
+  }
+})();
