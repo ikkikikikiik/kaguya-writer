@@ -35,6 +35,13 @@
           sendResponse({
             success: true,
             content: extractPageContent(),
+            heading: document.querySelector('h1')?.innerText?.trim(),
+            sections: [...document.querySelectorAll('h2, h3')]
+              .filter(el => !el.closest('nav, aside, footer'))
+              .map(el => el.innerText?.trim())
+              .filter(text => text && text.length <= 60)
+              .slice(0, 8),
+            hasCode: Boolean(document.querySelector('pre code, pre.highlight')),
             title: document.title || '',
             url: window.location.href
           });
