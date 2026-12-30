@@ -3,8 +3,7 @@
   if (window.__kaguyaWriterContentLoaded) return;
   window.__kaguyaWriterContentLoaded = true;
 
-  let generatingToast = null;
-  let generatingInterval = null;
+  let activeToast = null;
   let toastHideTimer = null;
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -19,11 +18,11 @@
           .finally(() => hideGeneratingToast());
         return true;
       case 'SHOW_TOAST':
-        showToast(message.message, 'info', message.duration || 3000);
+        showToast(message.message, 'error', message.duration || 3000);
         sendResponse({ success: true });
         break;
       case 'GENERATING_START':
-        showGeneratingToast();
+        showToast('Rewriting…', 'loading');
         sendResponse({ success: true });
         break;
       case 'GENERATING_END':
@@ -147,7 +146,8 @@
 
     try {
       await copyResult(newText);
-      showToast('Result copied! Paste with Ctrl+V to insert.', 'info', 5000);
+      const shortcut = navigator.platform.startsWith('Mac') ? '⌘ V' : 'Ctrl+V';
+      showToast('Result copied.', 'success', 5000, shortcut);
       return true;
     } catch (error) {
       console.error('[Kaguya Writer] Clipboard fallback failed:', error);
@@ -181,194 +181,142 @@
     }
   }
 
-  function hideGeneratingToast(immediate = false) {
-    clearInterval(generatingInterval);
-    generatingInterval = null;
-    const toastToRemove = generatingToast;
-    generatingToast = null;
-    if (!toastToRemove) return;
-    if (immediate) {
-      toastToRemove.remove();
-    } else {
-      toastToRemove.style.animation = 'kaguya-toast-out 0.3s ease forwards';
-      setTimeout(() => toastToRemove.remove(), 300);
-    }
-  }
-
-  // Show generating toast with spinner
-  function showGeneratingToast() {
+  // Keep the page's styles out of the notification and our styles off the page.
+  function showToast(message, type = 'info', duration = 3000, shortcut = '') {
     if (!document.body) return;
-    hideGeneratingToast(true);
-    ensureStylesInjected();
-
-    const toast = document.createElement('div');
-    toast.id = 'kaguya-writer-generating';
-
-    // Spinner + text
-    toast.innerHTML = `
-      <span class="kaguya-spinner"></span>
-      <span class="kaguya-text">Rewriting</span>
-    `;
-
-    toast.style.cssText = `
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background: rgba(100, 200, 255, 0.08);
-      backdrop-filter: blur(20px) saturate(180%);
-      -webkit-backdrop-filter: blur(20px) saturate(180%);
-      border: 1px solid rgba(100, 220, 255, 0.2);
-      border-radius: 16px;
-      color: #64dcff;
-      padding: 16px 24px;
-      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-      font-size: 14px;
-      font-weight: 500;
-      z-index: 2147483647;
-      box-shadow: 0 4px 20px rgba(100, 200, 255, 0.15), 0 8px 32px rgba(0, 0, 0, 0.3);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      animation: kaguya-toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-      letter-spacing: 0.01em;
-    `;
-
-    document.body.appendChild(toast);
-    generatingToast = toast;
-
-    // Animate dots
-    const textEl = toast.querySelector('.kaguya-text');
-    let dots = 0;
-    generatingInterval = setInterval(() => {
-      dots = (dots + 1) % 4;
-      textEl.textContent = 'Rewriting' + '.'.repeat(dots);
-    }, 400);
-  }
-
-  function ensureStylesInjected() {
-    if (!document.getElementById('kaguya-writer-styles')) {
-      const style = document.createElement('style');
-      style.id = 'kaguya-writer-styles';
-      style.textContent = `
-        @keyframes kaguya-toast-in {
-          from { transform: translateY(100px) scale(0.95); opacity: 0; }
-          to { transform: translateY(0) scale(1); opacity: 1; }
-        }
-        @keyframes kaguya-toast-out {
-          from { transform: translateY(0) scale(1); opacity: 1; }
-          to { transform: translateY(100px) scale(0.95); opacity: 0; }
-        }
-        @keyframes toast-in {
-          from { transform: translateY(100px) scale(0.95); opacity: 0; }
-          to { transform: translateY(0) scale(1); opacity: 1; }
-        }
-        @keyframes toast-out {
-          from { transform: translateY(0) scale(1); opacity: 1; }
-          to { transform: translateY(100px) scale(0.95); opacity: 0; }
-        }
-        @keyframes kaguya-spin {
-          to { transform: rotate(360deg); }
-        }
-        .kaguya-spinner {
-          display: inline-block;
-          width: 18px;
-          height: 18px;
-          border: 2px solid rgba(100, 220, 255, 0.2);
-          border-top-color: #64dcff;
-          border-radius: 50%;
-          animation: kaguya-spin 0.8s linear infinite;
-          box-shadow: 0 0 10px rgba(100, 200, 255, 0.3);
-        }
-        .kaguya-dots::after {
-          content: '';
-          animation: kaguya-dots 1.5s steps(4, end) infinite;
-        }
-        @keyframes kaguya-dots {
-          0% { content: ''; }
-          25% { content: '.'; }
-          50% { content: '..'; }
-          75% { content: '...'; }
-          100% { content: ''; }
-        }
-      `;
-      (document.head || document.documentElement).appendChild(style);
-    }
-  }
-
-  // Show toast notification - Liquid Glass style
-  function showToast(message, type = 'info', duration = 3000) {
-    if (!document.body) return;
-    ensureStylesInjected();
     clearTimeout(toastHideTimer);
-    // Remove existing toast
-    const existing = document.getElementById('kaguya-writer-toast');
-    if (existing) {
-      existing.remove();
-    }
+    activeToast?.remove();
 
-    // Create toast element
     const toast = document.createElement('div');
-    toast.id = 'kaguya-writer-toast';
-    toast.textContent = message;
-
-    // Glass morphism colors based on type
-    const glassStyles = {
-      success: {
-        bg: 'rgba(100, 255, 150, 0.12)',
-        border: 'rgba(100, 255, 150, 0.25)',
-        glow: '0 4px 20px rgba(100, 255, 150, 0.15)',
-        text: '#6bff9e'
-      },
-      info: {
-        bg: 'rgba(100, 200, 255, 0.12)',
-        border: 'rgba(100, 220, 255, 0.25)',
-        glow: '0 4px 20px rgba(100, 200, 255, 0.15)',
-        text: '#64dcff'
-      },
-      error: {
-        bg: 'rgba(255, 100, 100, 0.12)',
-        border: 'rgba(255, 100, 100, 0.25)',
-        glow: '0 4px 20px rgba(255, 100, 100, 0.15)',
-        text: '#ff6b6b'
+    const loading = type === 'loading';
+    toast.id = loading ? 'kaguya-writer-generating' : 'kaguya-writer-toast';
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    const root = toast.attachShadow({ mode: 'closed' });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      :host {
+        all: initial !important;
+        position: fixed !important;
+        bottom: 20px !important;
+        right: min(20px, 4vw) !important;
+        z-index: 2147483647 !important;
+        pointer-events: none !important;
+        direction: ltr !important;
       }
-    };
-
-    const style = glassStyles[type] || glassStyles.info;
-
-    toast.style.cssText = `
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background: ${style.bg};
-      backdrop-filter: blur(20px) saturate(180%);
-      -webkit-backdrop-filter: blur(20px) saturate(180%);
-      border: 1px solid ${style.border};
-      border-radius: 16px;
-      color: ${style.text};
-      padding: 16px 24px;
-      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-      font-size: 14px;
-      font-weight: 500;
-      z-index: 2147483647;
-      box-shadow: ${style.glow}, 0 8px 32px rgba(0, 0, 0, 0.3);
-      animation: toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-      max-width: 320px;
-      word-wrap: break-word;
-      letter-spacing: 0.01em;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-    `;
-
-    document.body.appendChild(toast);
-
-    // Auto remove with smooth exit
-    toastHideTimer = setTimeout(() => {
-      toastHideTimer = null;
-      toast.style.animation = 'toast-out 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards';
-      setTimeout(() => toast.remove(), 300);
-    }, duration);
+      .bubble {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        box-sizing: border-box;
+        max-width: min(380px, 92vw);
+        padding: 9px 16px 9px 10px;
+        border: 1px solid #d4e6ff32;
+        border-radius: 20px;
+        background: linear-gradient(115deg, #38597a55, #282e551a 50%, #58468e55), #0b1020eb;
+        backdrop-filter: blur(20px) saturate(145%);
+        box-shadow: inset 0 1px #ffffff26, inset 0 -1px #bddcff10, 0 6px 20px #03071930;
+        color: #f2f6ff;
+        font: 500 14px/1.5 system-ui, sans-serif;
+        overflow-wrap: anywhere;
+        animation: appear 160ms ease-out;
+      }
+      .icon {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: #bbdaff1a;
+        box-shadow: inset 0 1px #ffffff26;
+        color: #addfff;
+      }
+      .success .icon { color: #89dcb6; }
+      .error .icon { color: #ff9b99; }
+      .loading .icon::before {
+        content: "";
+        width: 13px;
+        height: 13px;
+        border: 2px solid #addfff40;
+        border-top-color: currentColor;
+        border-radius: 50%;
+        animation: spin 800ms linear infinite;
+      }
+      kbd {
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: #d4e6ff16;
+        border: 1px solid #d4e6ff30;
+        font: 500 12px system-ui, sans-serif;
+        white-space: nowrap;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+      @media (prefers-reduced-motion: reduce) {
+        .bubble, .loading .icon::before { animation: none; }
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        .bubble { background: #202a41; backdrop-filter: none; }
+      }
+    `);
+    root.adoptedStyleSheets = [sheet];
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble ' + type;
+    const icon = document.createElement('span');
+    icon.className = 'icon';
+    icon.setAttribute('aria-hidden', 'true');
+    if (!loading) {
+      const paths = {
+        success: 'M5 12l5 5L19 7',
+        error: 'M12 7v6m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+        info: 'M12 11v6m0-10h.01M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'
+      };
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '18');
+      svg.setAttribute('height', '18');
+      const path = document.createElementNS(svg.namespaceURI, 'path');
+      path.setAttribute('d', paths[type]);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', 'currentColor');
+      path.setAttribute('stroke-width', '2');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.append(path);
+      icon.append(svg);
+    }
+    const label = document.createElement('span');
+    label.textContent = message;
+    if (shortcut) {
+      const key = document.createElement('kbd');
+      key.textContent = shortcut;
+      label.append(' Paste with ', key);
+    }
+    bubble.append(icon, label);
+    root.append(bubble);
+    document.body.append(toast);
+    activeToast = toast;
+    if (!loading) toastHideTimer = setTimeout(dismissToast, duration);
   }
 
+  function dismissToast() {
+    const toast = activeToast;
+    if (!toast) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      toast.remove();
+      activeToast = null;
+      return;
+    }
+    toast.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' });
+    toastHideTimer = setTimeout(() => {
+      toast.remove();
+      if (activeToast === toast) activeToast = null;
+    }, 150);
+  }
+
+  function hideGeneratingToast() {
+    if (activeToast?.id === 'kaguya-writer-generating') dismissToast();
+  }
 
   function extractPageContent() {
     if (!document.body) return '';
