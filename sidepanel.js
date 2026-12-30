@@ -158,6 +158,7 @@ function setupEventListeners() {
   });
   elements.chatInput.addEventListener('input', autoResizeTextarea);
   elements.chatInput.addEventListener('paste', handleImagePaste);
+  setupImageDrop();
   elements.chatMessages.addEventListener('click', (event) => {
     const suggestion = event.target.closest('.suggestion');
     if (!suggestion) return;
@@ -1217,6 +1218,85 @@ function handleImagePaste(event) {
   for (const file of files) attachFile(file, 'image');
 }
 
+function setupImageDrop() {
+  const area = elements.chatInput.closest('.chat-input-area');
+  const reset = () => area.classList.remove('dragging-image');
+  area.addEventListener('dragover', event => {
+    const transfer = event.dataTransfer;
+    if (!transfer.types.some(type => ['Files', 'text/html', 'text/uri-list'].includes(type))) return;
+    event.preventDefault();
+    transfer.dropEffect = 'copy';
+    area.classList.add('dragging-image');
+  });
+  area.addEventListener('dragleave', event => {
+    if (!area.contains(event.relatedTarget)) reset();
+  });
+  area.addEventListener('drop', event => {
+    reset();
+    const transfer = event.dataTransfer;
+    const files = [...transfer.files].filter(file => file.type.startsWith('image/'));
+    // Browsers often provide the same image as both a file and a URL.
+    const source = files.length ? null : droppedImageSource(transfer);
+    if (!files.length && !source && !transfer.files.length) return;
+    event.preventDefault();
+    hideAttachMenu();
+    if (files.length) {
+      for (const file of files) attachFile(file, 'image');
+    } else if (source) {
+      attachFile(source, 'image');
+    } else {
+      showChatStatus('Drop an image file here.', 'error');
+    }
+    elements.chatInput.focus();
+  });
+}
+
+function droppedImageSource(transfer) {
+  // Parse the drag fragment in an inert template. Never mount page HTML.
+  const template = document.createElement('template');
+  template.innerHTML = transfer.getData('text/html');
+  const image = template.content.querySelector('img');
+  const uri = transfer.getData('text/uri-list').split(/\r?\n/).find(line => line && !line.startsWith('#'));
+  const plain = transfer.getData('text/plain').trim();
+  const fallback = uri || plain;
+  const src = image?.getAttribute('src')?.trim();
+  // A linked image can carry its enclosing link in the URI list.
+  if (src && /^(https?:|data:image\/|blob:)/i.test(src)) return src;
+  if (image || (uri && !template.content.querySelector('a')) ||
+      /^(data:image\/|https?:\/\/\S+\.(png|jpe?g|webp|gif|avif|bmp|svg)([?#]|$))/i.test(fallback)) {
+    return fallback;
+  }
+  return null;
+}
+
+async function fetchDroppedImage(source, signal) {
+  if (!/^(https?:\/\/|data:image\/)/i.test(source)) {
+    throw new Error('This site protects the image. Try copying and pasting it instead.');
+  }
+  const response = await fetch(source, {
+    credentials: 'omit', referrerPolicy: 'no-referrer', signal
+  });
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (!response.ok || !response.body || !type?.startsWith('image/')) {
+    throw new Error('No accessible image at this address. Try copying and pasting it instead.');
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxAttachmentBytes) {
+      void reader.cancel().catch(() => {});
+      throw new Error('Image exceeds the 20 MB limit.');
+    }
+    chunks.push(value);
+  }
+  if (!size) throw new Error('The image is empty.');
+  return new Blob(chunks, { type });
+}
+
 function readImageFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1228,15 +1308,27 @@ function readImageFile(file) {
 }
 
 async function attachFile(file, type) {
+  const source = typeof file === 'string' ? file : null;
   if (file.size > maxAttachmentBytes) {
     showChatStatus(`${file.name} exceeds the 20 MB limit.`, 'error');
     return;
   }
-  const attachment = { type, name: file.name || 'Pasted image', loading: true };
+  const name = source ? 'Web image' : file.name || 'Pasted image';
+  const attachment = { type, name, loading: true };
   currentAttachments.push(attachment);
   showAttachmentPreview();
 
   try {
+    if (source) {
+      attachment.controller = new AbortController();
+      const signal = AbortSignal.any([attachment.controller.signal, AbortSignal.timeout(30000)]);
+      file = await fetchDroppedImage(source, signal);
+      delete attachment.controller;
+      if (!currentAttachments.includes(attachment)) return;
+      if (/^https?:/i.test(source)) {
+        attachment.name = new URL(source).pathname.split('/').pop().slice(0, 100) || name;
+      }
+    }
     attachment.data = type === 'pdf'
       ? await extractPDFText(await file.arrayBuffer())
       : await readImageFile(file);
@@ -1447,6 +1539,7 @@ function showAttachmentPreview() {
       <button class="attachment-remove" data-index="${index}" title="Remove" aria-label="Remove ${escapeHtml(attachment.name)}">✕</button>
     `;
     item.querySelector('.attachment-remove').addEventListener('click', event => {
+      attachment.controller?.abort();
       currentAttachments.splice(Number(event.currentTarget.dataset.index), 1);
       showAttachmentPreview();
     });
@@ -1455,6 +1548,7 @@ function showAttachmentPreview() {
 }
 
 function clearAttachment() {
+  for (const attachment of currentAttachments) attachment.controller?.abort();
   currentAttachments = [];
   showAttachmentPreview();
 }

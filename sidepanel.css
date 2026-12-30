@@ -395,6 +395,23 @@ button:disabled { cursor: default; }
   border-color: #aedaff80;
 }
 
+.chat-input-area.dragging-image .chat-input-wrapper {
+  position: relative;
+  border-color: var(--accent);
+}
+
+.dragging-image .chat-input-wrapper::after {
+  content: "Drop image to attach";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--surface);
+  color: var(--accent);
+  pointer-events: none;
+}
+
 .chat-input {
   display: block;
   width: 100%;

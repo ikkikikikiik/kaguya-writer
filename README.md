@@ -1,14 +1,20 @@
 # 🌙 Kaguya Writer
 
-AI writing toolkit for Chrome. Right-click any text to rewrite, summarize, or chat with AI.
-<img width="2427" height="1312" alt="image" src="https://github.com/user-attachments/assets/1e2cb2c3-fa50-408e-9a2c-c0c575b88224" />
+Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text to rewrite it, or open the side panel to summarize a page, ask questions, and attach images.
+
+<p align="center">
+  <img src="docs/images/page-actions.png" width="32%" alt="Kaguya Writer with an attached webpage and actions to summarize it or suggest questions">
+  <img src="docs/images/chat.png" width="32%" alt="Sample conversation about wetlands with a map image attached to a follow-up draft">
+  <img src="docs/images/shoin.png" width="32%" alt="Shoin showing custom writing actions and tag filters">
+</p>
 
 ## Features
 
 - **Rewrite** - Paraphrase, improve, change tone (academic, casual, funny, etc.), adjust length
 - **Summarize & Explain** - Get quick summaries or simple explanations
 - **Create** - Generate taglines, social posts from your text
-- **Chat** - Follow-up conversation about any content
+- **Page chat** - Summarize the attached page or request four questions and click one to ask it.
+- **Image attachments** - Drag an image from a webpage into the chat box, paste one, or choose a file.
 - **Multiple Profiles** - Switch between different AI providers
 - **Shoin (Scriptorium)** - Organize scrolls with tags, hide/unhide, edit existing scrolls
 
@@ -27,6 +33,7 @@ AI writing toolkit for Chrome. Right-click any text to rewrite, summarize, or ch
 |--------|-----|
 | Rewrite text | Select text → Right-click → Choose rewrite action |
 | Summarize page | Right-click anywhere (no selection needed) → Summarize |
+| Attach an image | Drag an image from a webpage onto the chat box, or paste it. Images are limited to 20 MB each. |
 | Chat about content | Select text → Explain/Summarize, then ask follow-ups in chat |
 
 ### Page-aware chat
@@ -61,8 +68,9 @@ Go to **Shoin** tab in the side panel to:
 ## Privacy
 
 - Opening the sidebar and switching profiles keep the page snapshot local. **Suggest questions…** sends the page heading or title, section headings, and up to 2,400 characters of text to the selected provider. **Summarize this page** sends the attached page as a chat message. Both actions can incur API charges. If the model reaches its token limit or returns only reasoning, question generation retries once with a larger token budget. Sending a chat message with a page attached shares its title, URL, and up to 5,000 characters of text with your provider. That snapshot stays in the chat history for follow-up questions.
+- If the browser supplies only an image URL, dropping it downloads the image without cookies. The image goes to your provider when you send the message.
 - All API keys stored locally in Chrome
-- No data sent anywhere except your chosen AI provider
+- Chat requests go to your selected AI provider.
 - No analytics or tracking
 
 ## License
