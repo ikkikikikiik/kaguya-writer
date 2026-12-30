@@ -31,7 +31,7 @@ AI writing toolkit for Chrome. Right-click any text to rewrite, summarize, or ch
 
 ### Page-aware chat
 
-Opening the side panel or starting a new chat attaches a snapshot of the active webpage. Your active AI profile generates four short questions about the page. Local suggestions appear while you wait and remain available if the provider is unavailable. Click one to edit the prompt before sending. Remove the page with **×** to restore the general suggestions. Restricted or unreadable pages use those suggestions automatically.
+Opening the side panel or starting a new chat attaches a snapshot of the active webpage. Choose **Summarize this page** for an immediate summary or **Suggest questions…** to request four questions. Click a question to send it immediately with the page. Your draft stays in the composer. Both actions use the most recently attached page. Removing the last page hides the actions.
 
 Switching tabs keeps the current snapshot. Use **New chat** to start with the new page, or choose **Current page** from the attachment menu to add it to the same conversation.
 
@@ -60,7 +60,7 @@ Go to **Shoin** tab in the side panel to:
 
 ## Privacy
 
-- When a readable page is attached to an empty chat, Kaguya automatically sends its heading or title, section headings, and up to 2,400 characters of text to the active provider to generate questions. This can incur API charges before you send a message. Switching profiles can send the excerpt to the new provider. Sending a chat message with a page attached shares its title, URL, and up to 5,000 characters of text with your provider. That snapshot stays in the chat history for follow-up questions.
+- Opening the sidebar and switching profiles keep the page snapshot local. **Suggest questions…** sends the page heading or title, section headings, and up to 2,400 characters of text to the selected provider. **Summarize this page** sends the attached page as a chat message. Both actions can incur API charges. If the model reaches its token limit or returns only reasoning, question generation retries once with a larger token budget. Sending a chat message with a page attached shares its title, URL, and up to 5,000 characters of text with your provider. That snapshot stays in the chat history for follow-up questions.
 - All API keys stored locally in Chrome
 - No data sent anywhere except your chosen AI provider
 - No analytics or tracking

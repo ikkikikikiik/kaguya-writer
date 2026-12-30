@@ -25,11 +25,11 @@
     </header>
 
     <template id="welcome">
-      <div class="chat-welcome" role="group" aria-label="Writing suggestions">
-        <button class="suggestion">Create a project timeline</button>
-        <button class="suggestion">Generate interview questions</button>
-        <button class="suggestion">Formulate a business proposal</button>
-        <button class="suggestion">Craft a professional email</button>
+      <div class="chat-welcome hidden" role="group" aria-label="Page actions">
+        <button class="suggestion" data-action="summary">Summarize this page</button>
+        <button class="suggestion" data-action="questions">Suggest questions…</button>
+        <div class="question-list hidden" aria-live="polite"></div>
+        <div class="question-status" role="status"></div>
       </div>
     </template>
 
@@ -134,7 +134,7 @@
         <div class="form-group">
           <label for="model">Model</label>
           <input type="text" id="model" placeholder="e.g., gpt-4o, llama-3.1-70b">
-          <small class="hint">This model also receives a page excerpt automatically to suggest questions.</small>
+          <small class="hint">Choose Suggest questions to send this model a page excerpt.</small>
         </div>
 
         <div class="button-group">

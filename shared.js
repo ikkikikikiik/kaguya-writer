@@ -264,11 +264,30 @@ const KaguyaShared = (() => {
   async function readCompletion(response) {
     const data = await response.json();
     if (data?.error?.message) throw new Error(data.error.message);
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || !content.trim()) {
-      throw new Error('API response did not contain a text completion.');
+    const choice = data?.choices?.[0];
+    if (choice?.error?.message) throw new Error(choice.error.message);
+    if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) {
+      throw new Error('The provider declined this request. Try a different page or model.');
     }
-    return content;
+
+    // Read only final answer text, never a model's reasoning or tool calls.
+    const content = choice?.message?.content;
+    const text = Array.isArray(content)
+      ? content.filter(part => ['text', 'output_text'].includes(part?.type) && typeof part.text === 'string')
+          .map(part => part.text).join('')
+      : content ?? choice?.text;
+    const hasText = typeof text === 'string' && text.trim();
+    const limited = choice?.finish_reason === 'length' || choice?.native_finish_reason === 'MAX_TOKENS';
+    if (limited || !hasText) {
+      const reasoning = choice?.message?.reasoning || choice?.message?.reasoning_details?.length ||
+        data?.usage?.completion_tokens_details?.reasoning_tokens;
+      const error = new Error(limited ? 'The model reached its token limit before finishing. Try a different model.'
+        : reasoning ? 'The model returned reasoning without a final answer. Try a non-reasoning model.'
+        : 'API response did not contain a text completion. Check the selected model.');
+      error.retryWithMoreTokens = limited || Boolean(reasoning);
+      throw error;
+    }
+    return text;
   }
 
   async function* streamOpenAIChat(profile, messages, { signal } = {}) {
@@ -317,13 +336,22 @@ const KaguyaShared = (() => {
     }
   }
 
-  async function requestOpenAIChatCompletion(profile, messages, { temperature, maxTokens, signal } = {}) {
-    const response = await fetchChatResponse(profile, messages, {
-      stream: false,
-      temperature,
-      max_tokens: maxTokens
-    }, signal);
-    return readCompletion(response);
+  async function requestOpenAIChatCompletion(profile, messages, { temperature, maxTokens, retryMaxTokens, signal } = {}) {
+    const request = async limit => {
+      const response = await fetchChatResponse(profile, messages, {
+        stream: false,
+        temperature,
+        max_tokens: limit
+      }, signal);
+      return readCompletion(response);
+    };
+    try {
+      return await request(maxTokens);
+    } catch (error) {
+      if (!error.retryWithMoreTokens || !(retryMaxTokens > maxTokens)) throw error;
+      signal?.throwIfAborted();
+      return request(retryMaxTokens);
+    }
   }
 
   function buildMenuItemId(context, mode, actionId) {

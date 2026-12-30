@@ -331,3 +331,41 @@ test('safe Markdown preserves GFM tables and fenced code blocks', () => {
   assert.match(html, /<table>[\s\S]*<th align="left">Column<\/th>[\s\S]*<td align="left">Row<\/td>/);
   assert.match(html, /<pre><code class="language-js">const html = &quot;&lt;b&gt;&quot;;/);
 });
+
+test('question requests retry a reasoning-only or truncated completion once and read final text parts', async t => {
+  const replies = [
+    { message: { content: null, reasoning: 'private' }, finish_reason: 'length' },
+    { message: { content: [
+      { type: 'reasoning', text: 'private' },
+      { type: 'text', text: '["First?",' },
+      { type: 'text', text: '"Second?"]' }
+    ] } },
+    { message: { content: '["partial' }, finish_reason: 'length' },
+    { message: { content: '', reasoning: 'private' }, finish_reason: 'stop' }
+  ];
+  const limits = [];
+  t.mock.method(globalThis, 'fetch', async (_, request) => {
+    limits.push(JSON.parse(request.body).max_tokens);
+    return Response.json({ choices: [replies.shift()] });
+  });
+  const options = { maxTokens: 512, retryMaxTokens: 3072 };
+  assert.equal(await requestOpenAIChatCompletion(localProfile, messages, options), '["First?","Second?"]');
+  await assert.rejects(requestOpenAIChatCompletion(localProfile, messages, options), /without a final answer/);
+  assert.deepEqual(limits, [512, 3072, 512, 3072]);
+});
+
+test('provider errors, refusals and cancelled requests do not trigger a token retry', async t => {
+  const ctrl = new AbortController();
+  const options = { maxTokens: 512, retryMaxTokens: 3072, signal: ctrl.signal };
+  const mock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ error: { message: 'Model offline' } }] }));
+  await assert.rejects(requestOpenAIChatCompletion(localProfile, messages, options), /Model offline/);
+  mock.mock.mockImplementation(async () => Response.json({ choices: [{ finish_reason: 'content_filter' }] }));
+  await assert.rejects(requestOpenAIChatCompletion(localProfile, messages, options), /declined/);
+  mock.mock.mockImplementation(async () => {
+    ctrl.abort();
+    return Response.json({ choices: [{ finish_reason: 'length' }] });
+  });
+  await assert.rejects(requestOpenAIChatCompletion(localProfile, messages, options), { name: 'AbortError' });
+  assert.equal(mock.mock.calls.length, 3);
+});

@@ -161,11 +161,9 @@ function setupEventListeners() {
   elements.chatMessages.addEventListener('click', (event) => {
     const suggestion = event.target.closest('.suggestion');
     if (!suggestion) return;
-    const input = elements.chatInput;
-    input.value = [suggestion.textContent, input.value].filter(Boolean).join('\n');
-    autoResizeTextarea();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+    if (suggestion.dataset.action === 'questions') return suggestQuestions();
+    const loading = suggestion.dataset.action === 'summary' ? 'Summarizing…' : 'Thinking…';
+    return sendPagePrompt(suggestion.textContent, loading);
   });
   elements.newChat.addEventListener('click', startNewChat);
   
@@ -371,7 +369,10 @@ function renderChat() {
 // Render a single message
 function renderMessage(message, previous = null) {
   const welcome = elements.chatMessages.querySelector('.chat-welcome');
-  if (welcome) welcome.remove();
+  if (welcome) {
+    welcome.remove();
+    renderPageActions();
+  }
   
   const msgEl = document.createElement('div');
   msgEl.className = `message ${message.role} ${message.isStreaming ? 'streaming' : ''}`;
@@ -689,9 +690,9 @@ async function handleProfileSelect(event) {
   activeProfileId = event.target.value;
   elements.profileSelect.value = elements.chatProfile.value = activeProfileId;
   loadActiveProfile();
+  renderPageActions();
   try {
     await saveProfilesToStorage();
-    renderSuggestions();
     if (event.target === elements.profileSelect) showStatus(elements.settingsStatus, 'Profile switched!', 'success');
   } catch (error) {
     showStatus(elements.settingsStatus, error.message, 'error');
@@ -725,7 +726,7 @@ async function saveProfile() {
   try {
     await saveProfilesToStorage();
     renderProfileSelect();
-    renderSuggestions();
+    renderPageActions();
     showStatus(elements.settingsStatus, 'Profile saved!', 'success');
   } catch (error) {
     profiles = previous;
@@ -747,7 +748,7 @@ async function createNewProfile() {
   await saveProfilesToStorage();
   renderProfileSelect();
   loadActiveProfile();
-  renderSuggestions();
+  renderPageActions();
   showStatus(elements.settingsStatus, 'New profile created!', 'success');
 }
 
@@ -766,7 +767,7 @@ async function deleteCurrentProfile() {
   await saveProfilesToStorage();
   renderProfileSelect();
   loadActiveProfile();
-  renderSuggestions();
+  renderPageActions();
   showStatus(elements.settingsStatus, 'Profile deleted!', 'success');
 }
 
@@ -1271,39 +1272,49 @@ async function extractPDFText(arrayBuffer) {
   }
 }
 
-// Local fallback while AI questions load or the provider is unavailable.
-function pageSuggestions(page) {
-  const title = page.heading || page.title.split(/ [|–—] /)[0].trim() || page.content.split('\n')[0];
-  const topic = title.replace(/\s+/g, ' ').trim();
-  const label = topic.length > 55 ? topic.slice(0, 52).replace(/\s+\S*$/, '') + '…' : topic;
-  const sections = [...new Set(page.sections)].filter(text =>
-    text !== topic && !/^(contents|table of contents|related.*|see also|references|comments|share|navigation)$/i.test(text)
-  );
+// Attaching a page only exposes the actions. Requests require a click.
+let pageActions;
 
-  if (/\bingredients\b/i.test(page.content) && /\b(instructions|directions|method|preparation)\b/i.test(page.content)) {
-    return [`How do I make “${label}”?`, 'Make a shopping list for this recipe',
-      'Which ingredients can I substitute?', 'Turn the steps into a cooking timeline'];
-  }
-  if (page.hasCode || /\b(installation|quickstart|api reference)\b/i.test(page.content)) {
-    return [`Explain “${label}” in plain English`, 'What prerequisites do I need?',
-      sections.length ? `Walk me through “${sections[0]}”` : 'Show a minimal working example',
-      'What mistakes should I watch for?'];
-  }
-  if (/\b(add to (cart|bag|basket)|buy now)\b/i.test(page.content)) {
-    return [`What stands out about “${label}”?`, 'List the key specs and price',
-      'What are the trade-offs?', 'What should I check before buying?'];
-  }
-  return [
-    `Summarize “${label}”`,
-    sections[0] ? `Explain “${sections[0]}”` : 'What evidence supports the main points?',
-    sections[1] ? `What matters most in “${sections[1]}”?` : 'Which claims should I double-check?',
-    sections[2] ? `Give me an example of “${sections[2]}”` : `Draft three questions about “${label}”`
-  ];
+function renderPageActions() {
+  const welcome = elements.chatMessages.querySelector('.chat-welcome');
+  const attachment = currentAttachments.findLast(item => item.type === 'page');
+  const profile = getActiveProfile();
+  if (pageActions && pageActions.welcome === welcome && pageActions.attachment === attachment &&
+      pageActions.profile === profile) return;
+
+  pageActions?.controller?.abort();
+  pageActions = null;
+  if (!welcome) return;
+  welcome.classList.add('hidden');
+  if (!attachment?.data?.content || attachment.loading) return;
+
+  const button = welcome.querySelector('[data-action="questions"]');
+  const list = welcome.querySelector('.question-list');
+  const status = welcome.querySelector('.question-status');
+  list.replaceChildren();
+  list.classList.add('hidden');
+  status.textContent = '';
+  button.disabled = false;
+  button.textContent = 'Suggest questions…';
+  button.classList.remove('hidden');
+  welcome.classList.remove('hidden');
+  pageActions = { welcome, attachment, profile, button, list, status };
 }
 
-// Reuse only the last successful set in this panel. Never persist page excerpts.
-let lastSuggestions;
-let pendingSuggestions;
+function sendPagePrompt(prompt, loading) {
+  if (!pageActions || conversation.isStreaming) return;
+  const { attachment, profile, status } = pageActions;
+  if (!isProfileConfigured(profile)) {
+    status.textContent = profileSetupMessage;
+    return;
+  }
+
+  // Keep the draft and unrelated attachments out of page action requests.
+  addMessage('user', prompt, false, [attachment]);
+  currentAttachments = currentAttachments.filter(item => item !== attachment);
+  showAttachmentPreview();
+  return sendChatMessage(profile, buildChatAPIMessages(conversation.messages), loading);
+}
 
 async function generateQuestions(profile, excerpt, signal) {
   const result = await requestOpenAIChatCompletion(profile, [
@@ -1315,69 +1326,72 @@ async function generateQuestions(profile, excerpt, signal) {
         'Return only a JSON array of four question strings.'
     },
     { role: 'user', content: excerpt }
-  ], { maxTokens: 180, signal });
+  ], { maxTokens: 512, retryMaxTokens: 3072, signal });
   const raw = result.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
-  const questions = JSON.parse(raw);
+  // Some compatible providers wrap the array or return a numbered list.
+  let questions;
+  try {
+    const parsed = JSON.parse(raw);
+    questions = Array.isArray(parsed) ? parsed : parsed?.questions;
+  } catch (error) {
+    const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (!lines.every(line => /^(?:[-*•]|\d+[.)])\s+/.test(line))) throw error;
+    questions = lines.map(line => line.replace(/^(?:[-*•]|\d+[.)])\s+/, ''));
+  }
   if (!Array.isArray(questions) || questions.length !== 4 ||
       !questions.every(q => typeof q === 'string' && q.trim().length > 2 && q.length <= 120)) {
-    throw new Error('Invalid questions');
+    throw new Error('The provider did not return four short questions. Try again.');
   }
   const cleaned = questions.map(q => q.trim().replace(/\s+/g, ' '));
-  if (new Set(cleaned.map(q => q.toLowerCase())).size !== 4) throw new Error('Repeated questions');
+  if (new Set(cleaned.map(q => q.toLowerCase())).size !== 4) throw new Error('The provider repeated a question. Try again.');
   return cleaned;
 }
 
-async function renderSuggestions() {
-  const welcome = elements.chatMessages.querySelector('.chat-welcome');
-  const page = currentAttachments.findLast(item => item.type === 'page' && !item.loading)?.data;
-  const profile = getActiveProfile();
-  const canGenerate = welcome && page && isProfileConfigured(profile);
-  const excerpt = canGenerate && JSON.stringify({
-    title: (page.heading || page.title).slice(0, 160),
-    sections: page.sections,
-    text: page.content.replace(/\s+/g, ' ').slice(0, 2400)
-  });
-  const key = canGenerate && JSON.stringify([profile.id, profile.apiUrl, profile.model, excerpt]);
-  if (pendingSuggestions) {
-    if (pendingSuggestions.key === key && pendingSuggestions.welcome === welcome) return;
-    pendingSuggestions.controller.abort();
-    pendingSuggestions = null;
-  }
-  if (!welcome) return;
-  const buttons = welcome.querySelectorAll('.suggestion');
-  const display = prompts => buttons.forEach((button, index) => {
-    button.textContent = prompts[index];
-  });
-  welcome.removeAttribute('aria-busy');
-  if (!page) {
-    const defaults = document.getElementById('welcome').content.querySelectorAll('.suggestion');
-    display(Array.from(defaults, button => button.textContent));
-    return;
-  }
-  if (key && lastSuggestions?.key === key) {
-    display(lastSuggestions.questions);
+async function suggestQuestions() {
+  const actions = pageActions;
+  if (!actions || actions.controller) return;
+  const { attachment, profile, button, list, status } = actions;
+  if (!isProfileConfigured(profile)) {
+    status.textContent = profileSetupMessage;
     return;
   }
 
-  // Keep all four buttons usable during loading and on provider errors.
-  display(pageSuggestions(page));
-  if (!canGenerate) return;
+  const page = attachment.data;
+  const excerpt = JSON.stringify({
+    title: (page.heading || page.title || '').slice(0, 160),
+    sections: page.sections,
+    text: page.content.replace(/\s+/g, ' ').slice(0, 2400)
+  });
   const controller = new AbortController();
-  pendingSuggestions = { key, controller, welcome };
-  welcome.setAttribute('aria-busy', 'true');
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  actions.controller = controller;
+  status.textContent = '';
+  button.disabled = true;
+  button.textContent = 'Generating questions…';
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
     const questions = await generateQuestions(profile, excerpt, controller.signal);
-    if (controller.signal.aborted || !welcome.isConnected) return;
-    lastSuggestions = { key, questions };
-    display(questions);
-  } catch {
-    // The local suggestions remain available if the request fails or is cancelled.
+    controller.signal.throwIfAborted();
+    if (pageActions !== actions || !actions.welcome.isConnected) return;
+    list.replaceChildren(...questions.map(question => {
+      const choice = document.createElement('button');
+      choice.className = 'suggestion';
+      choice.textContent = question;
+      return choice;
+    }));
+    button.classList.add('hidden');
+    list.classList.remove('hidden');
+  } catch (error) {
+    if (pageActions !== actions) return;
+    status.textContent = controller.signal.aborted
+      ? 'The provider took too long. Try again.'
+      : error instanceof SyntaxError ? 'The provider returned an invalid question list. Try again.'
+      : error.message;
   } finally {
     clearTimeout(timeout);
-    if (pendingSuggestions?.controller === controller) {
-      pendingSuggestions = null;
-      welcome.removeAttribute('aria-busy');
+    if (pageActions === actions) {
+      actions.controller = null;
+      button.disabled = false;
+      button.textContent = 'Suggest questions…';
     }
   }
 }
@@ -1417,7 +1431,7 @@ async function attachCurrentPage(automatic = false) {
 }
 
 function showAttachmentPreview() {
-  renderSuggestions();
+  renderPageActions();
   elements.attachmentPreview.classList.toggle('hidden', currentAttachments.length === 0);
   const list = elements.attachmentsList;
   list.innerHTML = '';

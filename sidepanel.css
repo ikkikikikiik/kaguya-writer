@@ -146,6 +146,11 @@ button:disabled { cursor: default; }
   padding: 6px clamp(0px, 6vw - 16px, 8px);
 }
 
+.question-list { display: grid; gap: 10px; min-width: 0; }
+.question-status:empty { display: none; }
+.question-status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.suggestion:disabled { color: var(--muted); cursor: wait; }
+
 .suggestion {
   overflow-wrap: anywhere;
   min-width: 0;

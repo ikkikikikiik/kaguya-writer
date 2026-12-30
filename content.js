@@ -41,7 +41,6 @@
               .map(el => el.innerText?.trim())
               .filter(text => text && text.length <= 60)
               .slice(0, 8),
-            hasCode: Boolean(document.querySelector('pre code, pre.highlight')),
             title: document.title || '',
             url: window.location.href
           });
