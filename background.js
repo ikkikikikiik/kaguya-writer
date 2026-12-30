@@ -251,7 +251,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 async function handleContextMenuClick(info, tab, parsed, customInstruction, panelOpened) {
   const text = info.selectionText || '';
-  const selection = text && !info.menuItemId.startsWith('page-') ? { tabId: tab.id, frameId: info.frameId ?? 0, requestId: crypto.randomUUID() } : null;
+  const needsTarget = parsed?.mode === 'rewrite' || info.menuItemId === 'sel-custom-instruction';
+  const selection = text && needsTarget
+    ? { tabId: tab.id, frameId: info.frameId ?? 0, requestId: crypto.randomUUID() }
+    : null;
   const capture = selection && sendToContentScript(tab.id, {
     type: 'CAPTURE_SELECTION', requestId: selection.requestId,
     editable: info.editable, originalText: text
@@ -281,7 +284,7 @@ async function handleContextMenuClick(info, tab, parsed, customInstruction, pane
   } else if (parsed.context === 'page') {
     await handleCreateModeWithPageContent(action, tab);
   } else {
-    await deliverToSidePanel(tab.windowId, { type: 'ACTION_CREATE', action, text, isPageContent: false, selection });
+    await deliverToSidePanel(tab.windowId, { type: 'ACTION_CREATE', action, text, isPageContent: false });
   }
 }
 

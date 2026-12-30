@@ -1769,7 +1769,7 @@ async function acceptPanelMessage(message) {
   if (!ack?.received) return { received: false };
 
   if (message.type === 'ACTION_CREATE') {
-    handleIncomingAction(message.action, message.text, message.isPageContent, undefined, message.selection).catch(error => {
+    handleIncomingAction(message.action, message.text, message.isPageContent).catch(error => {
       showChatStatus(error.message, 'error');
     });
   } else if (message.type === 'SHOW_CUSTOM_INSTRUCTION') {

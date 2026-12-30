@@ -38,9 +38,9 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 
 ### Right-click actions
 
-Select text and choose a Kaguya Writer action. In an editable field, Kaguya replaces just the selected text. On a read-only page it copies the result to the clipboard. If the original selection has changed or the editor is gone, Kaguya copies the result instead of editing another field.
-
-Create actions and custom instructions also show the result in chat. Whole-page actions stay in chat.
+- **Create** sends the selected text and prompt to the side panel. The result stays in chat. The original text and clipboard remain unchanged.
+- **Rewrite** replaces the selection in an editable field. On a read-only page, or if the original text has changed, it copies the result to the clipboard.
+- **Custom instructions** on a selection follow the same rules as Rewrite and also show the result in chat. Whole-page actions stay in chat.
 
 ### Page-aware chat
 
