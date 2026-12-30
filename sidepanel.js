@@ -12,6 +12,7 @@ const {
   isProfileConfigured,
   streamOpenAIChat,
   requestOpenAIChatCompletion,
+  generateScrollName,
   buildChatAPIMessages,
   escapeHtml,
   isSafeUrl,
@@ -1616,22 +1617,6 @@ async function smartRewritePrompt(textareaElement, buttonElement, statusElement,
   }
 }
 
-// Generate a scroll name from a prompt
-async function generateScrollName(prompt, profile) {
-  const namePrompt = `Based on the following prompt, generate a short, concise name (2-4 words) for this scroll/action. The name should clearly describe what the prompt does.
-
-Prompt:
-${prompt}
-
-Output ONLY the name, nothing else:`;
-
-  const result = await requestOpenAIChatCompletion(profile, [
-    { role: 'system', content: 'You create concise, descriptive names for writing actions.' },
-    { role: 'user', content: namePrompt }
-  ], { temperature: 0.7, maxTokens: 100 });
-  return result.trim();
-}
-
 // Generate a scroll prompt from a name
 async function generateScrollPrompt(name, profile) {
   const promptTemplate = `Based on the name "${name}", create a clear and effective prompt template for rewriting or creating text. The prompt should:
@@ -1644,7 +1629,7 @@ Output ONLY the prompt template, nothing else:`;
   const result = await requestOpenAIChatCompletion(profile, [
     { role: 'system', content: 'You are a prompt engineering expert. Create effective writing prompts.' },
     { role: 'user', content: promptTemplate }
-  ], { temperature: 0.7, maxTokens: 400 });
+  ], { temperature: 0.7, maxTokens: 1024, retryMaxTokens: 3072 });
   let generatedPrompt = result.trim();
 
   // Ensure {{text}} placeholder exists
@@ -1671,7 +1656,7 @@ Rewritten prompt (output ONLY the rewritten prompt, nothing else):`;
   const result = await requestOpenAIChatCompletion(profile, [
     { role: 'system', content: 'You are a prompt optimization assistant. Rewrite prompts to be clear, concise, and effective.' },
     { role: 'user', content: rewritePrompt }
-  ], { temperature: 0.7, maxTokens: 600, signal });
+  ], { temperature: 0.7, maxTokens: 1024, retryMaxTokens: 3072, signal });
   let rewrittenPrompt = result.trim();
 
   // Ensure {{text}} placeholder exists

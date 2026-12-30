@@ -354,6 +354,23 @@ const KaguyaShared = (() => {
     }
   }
 
+  async function generateScrollName(prompt, profile) {
+    try {
+      const name = await requestOpenAIChatCompletion(profile, [
+        { role: 'system', content: 'Name the writing action described by the user. Return only a concise 2-4 word name.' },
+        { role: 'user', content: prompt }
+      ], { temperature: 0.7, maxTokens: 512, retryMaxTokens: 3072 });
+      return name.trim();
+    } catch (error) {
+      // A truncated title should never prevent saving an otherwise complete scroll.
+      if (!error.retryWithMoreTokens) throw error;
+      const line = prompt.replaceAll('{{text}}', '').trim().split(/\r?\n/, 1)[0]
+        .replace(/[:：.。!?！？\s]+$/u, '').trim();
+      const characters = Array.from(line);
+      return characters.length > 60 ? characters.slice(0, 59).join('') + '…' : line || 'Custom scroll';
+    }
+  }
+
   function buildMenuItemId(context, mode, actionId) {
     return `${context}-${mode}-${actionId}`;
   }
@@ -471,6 +488,7 @@ const KaguyaShared = (() => {
     extractSSEEvents,
     streamOpenAIChat,
     requestOpenAIChatCompletion,
+    generateScrollName,
     buildMenuItemId,
     parseMenuItemId,
     buildChatAPIMessages,

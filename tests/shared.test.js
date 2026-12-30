@@ -369,3 +369,26 @@ test('provider errors, refusals and cancelled requests do not trigger a token re
   await assert.rejects(requestOpenAIChatCompletion(localProfile, messages, options), { name: 'AbortError' });
   assert.equal(mock.mock.calls.length, 3);
 });
+
+test('scroll naming retries truncated responses and falls back to a clean label on exhaustion', async t => {
+  const prompt = 'Translate the following text to Japanese: {{text}}';
+  const limits = [];
+  const replies = [null, 'Translate to Japanese', null, null];
+  t.mock.method(globalThis, 'fetch', async (_, request) => {
+    limits.push(JSON.parse(request.body).max_tokens);
+    const name = replies.shift();
+    return Response.json({ choices: [{
+      finish_reason: name ? 'stop' : 'length', message: { content: name || 'Unfinished' }
+    }] });
+  });
+  assert.equal(await shared.generateScrollName(prompt, localProfile), 'Translate to Japanese');
+  assert.equal(await shared.generateScrollName(prompt, localProfile), 'Translate the following text to Japanese');
+  assert.deepEqual(limits, [512, 3072, 512, 3072]);
+});
+
+test('scroll naming preserves provider errors without retrying them', async t => {
+  const mock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: { message: 'Invalid API key' } }, { status: 401 }));
+  await assert.rejects(shared.generateScrollName('Rewrite {{text}}', localProfile), /Invalid API key/);
+  assert.equal(mock.mock.calls.length, 1);
+});

@@ -64,7 +64,7 @@ Any OpenAI-compatible endpoint works:
 *Shoin (書院)* is Japanese for "scriptorium" — a place where scrolls are crafted and kept. The Shoin tab is your personal scroll workshop for managing custom actions.
 
 Go to **Shoin** tab in the side panel to:
-- **Craft new scrolls** - Create custom rewrite/create actions
+- **Craft new scrolls** - Enter a name and a template containing `{{text}}` to save without an AI request. Leave the name blank for AI naming. If the model runs out of tokens twice, Kaguya uses a short label from the template.
 - **Organize with tags** - Tag scrolls and filter by tags
 - **Hide/unhide** - Hide scrolls from context menu without deleting
 - **Edit scrolls** - Modify existing scrolls, including defaults
