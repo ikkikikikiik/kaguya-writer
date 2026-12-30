@@ -36,6 +36,12 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 | Attach an image | Drag an image from a webpage onto the chat box, or paste it. Images are limited to 20 MB each. |
 | Chat about content | Select text → Explain/Summarize, then ask follow-ups in chat |
 
+### Right-click actions
+
+Select text and choose a Kaguya Writer action. In an editable field, Kaguya replaces just the selected text. On a read-only page it copies the result to the clipboard. If the original selection has changed or the editor is gone, Kaguya copies the result instead of editing another field.
+
+Create actions and custom instructions also show the result in chat. Whole-page actions stay in chat.
+
 ### Page-aware chat
 
 Opening the side panel or starting a new chat attaches a snapshot of the active webpage. Choose **Summarize this page** for an immediate summary or **Suggest questions…** to request four questions. Click a question to send it immediately with the page. Your draft stays in the composer. Both actions use the most recently attached page. Removing the last page hides the actions.

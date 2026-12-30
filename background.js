@@ -250,15 +250,21 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 async function handleContextMenuClick(info, tab, parsed, customInstruction, panelOpened) {
-  if (panelOpened) await panelOpened;
-
   const text = info.selectionText || '';
+  const selection = text && !info.menuItemId.startsWith('page-') ? { tabId: tab.id, frameId: info.frameId ?? 0, requestId: crypto.randomUUID() } : null;
+  const capture = selection && sendToContentScript(tab.id, {
+    type: 'CAPTURE_SELECTION', requestId: selection.requestId,
+    editable: info.editable, originalText: text
+  }, selection.frameId).catch(error => {
+    console.warn('[Kaguya Writer] Selection capture unavailable:', error.message);
+  });
+  await Promise.all([panelOpened, capture]);
   if (customInstruction) {
     await deliverToSidePanel(tab.windowId, {
       type: 'SHOW_CUSTOM_INSTRUCTION',
       text,
       isPageContent: info.menuItemId === 'page-custom-instruction',
-      tabId: tab.id
+      tabId: tab.id, selection
     });
     return;
   }
@@ -271,11 +277,11 @@ async function handleContextMenuClick(info, tab, parsed, customInstruction, pane
   }
 
   if (parsed.mode === 'rewrite') {
-    if (text) await handleRewriteMode(action, text, tab.id, info.frameId);
+    if (text) await handleRewriteMode(action, text, selection);
   } else if (parsed.context === 'page') {
     await handleCreateModeWithPageContent(action, tab);
   } else {
-    await deliverToSidePanel(tab.windowId, { type: 'ACTION_CREATE', action, text, isPageContent: false });
+    await deliverToSidePanel(tab.windowId, { type: 'ACTION_CREATE', action, text, isPageContent: false, selection });
   }
 }
 
@@ -331,7 +337,7 @@ async function getActiveProfile() {
   return profiles.find(profile => profile.id === activeProfileId) || profiles[0];
 }
 
-async function handleRewriteMode(action, selectedText, tabId, frameId) {
+async function handleRewriteMode(action, selectedText, { tabId, frameId, requestId }) {
   const send = message => sendToContentScript(tabId, message, frameId);
   await send({ type: 'GENERATING_START' }).catch(error => {
     console.warn('[Kaguya Writer] Could not show generating indicator:', error);
@@ -349,7 +355,7 @@ async function handleRewriteMode(action, selectedText, tabId, frameId) {
       fullText += chunk;
     }
     if (!fullText.trim()) throw new Error('The API returned no text to insert.');
-    await send({ type: 'REPLACE_TEXT', newText: fullText, originalText: selectedText });
+    await send({ type: 'REPLACE_TEXT', newText: fullText, requestId });
   } catch (error) {
     console.error('[Kaguya Writer] Rewrite error:', error);
     await send({ type: 'SHOW_TOAST', message: error.message, duration: 3000 }).catch(() => {});

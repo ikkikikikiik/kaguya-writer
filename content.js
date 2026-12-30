@@ -8,8 +8,12 @@
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
+      case 'CAPTURE_SELECTION':
+        rememberSelection(message);
+        sendResponse({ success: true });
+        break;
       case 'REPLACE_TEXT':
-        handleTextReplacement(message.newText, message.originalText)
+        handleTextReplacement(message.newText, message.requestId)
           .then(success => sendResponse({ success }))
           .catch(error => {
             showToast('Error: ' + error.message, 'error');
@@ -53,7 +57,7 @@
   function isEditableTextControl(element) {
     return Boolean(element && !element.disabled && !element.readOnly &&
       (element.localName === 'textarea' ||
-        (element.localName === 'input' && ['text', 'search', 'url', 'tel', 'password', 'email'].includes(element.type))));
+        (element.localName === 'input' && ['text', 'search', 'url', 'tel', 'email'].includes(element.type))));
   }
 
   function isEditableElement(element) {
@@ -106,42 +110,101 @@
     element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
   }
 
-  async function handleTextReplacement(newText, originalText) {
-    const active = document.activeElement;
-    const activeIsTextControl = isEditableTextControl(active);
+  // The menu can outlive focus, and multiple AI requests may finish out of order.
+  let menuSelection;
+  let menuExpiry;
+  const targets = new Map();
+  document.addEventListener('contextmenu', event => {
+    clearTimeout(menuExpiry);
+    menuSelection = captureSelection(event.composedPath()[0]);
+    menuExpiry = setTimeout(() => { menuSelection = undefined; }, 60000);
+  }, true);
 
-    if (activeIsTextControl) {
-      const { selectionStart: start, selectionEnd: end } = active;
-      if (start != null && end != null && start !== end &&
-          (!originalText || active.value.slice(start, end) === originalText)) {
-        replaceInTextControl(active, start, end, newText);
-        showToast('Text replaced!', 'success');
-        return true;
+  function nodeElement(node) {
+    return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  }
+
+  function captureSelection(source) {
+    if (isEditableTextControl(source)) {
+      const { selectionStart: start, selectionEnd: end } = source;
+      if (start != null && end > start) {
+        return { element: source, start, end, text: source.value.slice(start, end) };
       }
+      // Email inputs do not expose selectionStart or selectionEnd.
+      if (source.type === 'email') {
+        const text = window.getSelection()?.toString();
+        const offset = text ? source.value.indexOf(text) : -1;
+        if (offset >= 0 && source.value.lastIndexOf(text) === offset) {
+          return { element: source, start: offset, end: offset + text.length, text };
+        }
+      }
+      return null;
     }
 
+    if (source?.matches('input, textarea')) return null;
     const selection = window.getSelection();
-    if (!activeIsTextControl && selection?.rangeCount && !selection.isCollapsed &&
-        (!originalText || selection.toString() === originalText)) {
-      const range = selection.getRangeAt(0);
-      const nodeElement = node => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-      const editable = nodeElement(range.commonAncestorContainer);
-      if (isEditableElement(editable) && isEditableElement(nodeElement(range.startContainer)) &&
-          isEditableElement(nodeElement(range.endContainer))) {
-        const editor = active?.isContentEditable && active.contains(editable) ? active : editable;
-        replaceInEditableElement(editor, range, selection, newText);
-        showToast('Text replaced!', 'success');
-        return true;
-      }
+    if (!selection?.rangeCount || selection.isCollapsed || !isEditableElement(source)) return null;
+    let element = source;
+    while (isEditableElement(element.parentElement)) element = element.parentElement;
+    const range = selection.getRangeAt(0).cloneRange();
+    if (!element.contains(range.commonAncestorContainer)) return null;
+
+    if (!isEditableElement(nodeElement(range.startContainer)) ||
+        !isEditableElement(nodeElement(range.endContainer))) return null;
+    return { element, range, text: selection.toString(), rangeText: range.toString() };
+  }
+
+  function rememberSelection(message) {
+    // A newly injected frame may have missed the contextmenu event.
+    const target = menuSelection === undefined ? captureSelection(document.activeElement) : menuSelection;
+    clearTimeout(menuExpiry);
+    menuSelection = undefined;
+    if (!message.editable || !target || !message.requestId) return;
+    const normalize = text => text.replace(/\s+/g, ' ').trim();
+    if (!target.text || normalize(target.text) !== normalize(message.originalText)) return;
+    const { requestId } = message;
+    targets.set(requestId, target);
+    setTimeout(() => targets.delete(requestId), 5 * 60 * 1000);
+  }
+
+  function replaceSelection(target, newText) {
+    if (!target?.element.isConnected) return false;
+    const { element, range, start, end, text } = target;
+    if (!range) {
+      if (!isEditableTextControl(element) || element.value.slice(start, end) !== text) return false;
+      element.focus({ preventScroll: true });
+      if (!element.matches(':focus') || !isEditableTextControl(element) ||
+          element.value.slice(start, end) !== text) return false;
+      replaceInTextControl(element, start, end, newText);
+      return true;
     }
 
-    if (activeIsTextControl && originalText) {
-      const start = active.value.indexOf(originalText);
-      if (start !== -1 && active.value.indexOf(originalText, start + 1) === -1) {
-        replaceInTextControl(active, start, start + originalText.length, newText);
+    const valid = () => element.isConnected && isEditableElement(element) &&
+      isEditableElement(nodeElement(range.startContainer)) &&
+      isEditableElement(nodeElement(range.endContainer)) &&
+      element.contains(range.commonAncestorContainer) && !range.collapsed &&
+      range.toString() === target.rangeText;
+    if (!valid()) return false;
+    element.focus({ preventScroll: true });
+    if (!valid()) return false;
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    if (!selection.rangeCount || selection.toString() !== text) return false;
+    replaceInEditableElement(element, range, selection, newText);
+    return true;
+  }
+
+  async function handleTextReplacement(newText, requestId) {
+    const target = targets.get(requestId);
+    targets.delete(requestId);
+    try {
+      if (replaceSelection(target, newText)) {
         showToast('Text replaced!', 'success');
         return true;
       }
+    } catch {
+      // A site may remove or lock its editor while the request is running.
     }
 
     try {
@@ -158,8 +221,12 @@
 
   async function copyResult(text) {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // The side panel may have focus. Try the extension's clipboardWrite permission.
+      }
     }
 
     const previousFocus = document.activeElement;

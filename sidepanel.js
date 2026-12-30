@@ -577,6 +577,7 @@ async function sendChatMessage(profile, messages, loadingMessage) {
     }
     if (activeStreamController === controller) {
       showChatStatus(message.content ? '' : 'The API returned no text.', message.content ? '' : 'error');
+      return message.content;
     }
   } catch (error) {
     if (activeStreamController !== controller) return;
@@ -610,8 +611,12 @@ async function copyMessage(messageId) {
     return;
   }
   
+  return copyText(message.content);
+}
+
+async function copyText(text) {
   try {
-    await navigator.clipboard.writeText(message.content);
+    await navigator.clipboard.writeText(text);
     showChatStatus('Copied!', 'success', 1500);
   } catch (err) {
     showChatStatus('Failed to copy', 'error');
@@ -619,7 +624,7 @@ async function copyMessage(messageId) {
 }
 
 // Handle incoming action from the context menu.
-async function handleIncomingAction(action, text, isPageContent = false, displayLabel) {
+async function handleIncomingAction(action, text, isPageContent = false, displayLabel, selection) {
   switchTab('chat');
   currentAttachments = currentAttachments.filter(item => !item.automatic);
   showAttachmentPreview();
@@ -638,7 +643,18 @@ async function handleIncomingAction(action, text, isPageContent = false, display
     showChatStatus(profileSetupMessage, 'error');
     return;
   }
-  await sendChatMessage(profile, buildChatAPIMessages([userMessage]), 'Generating...');
+  const result = await sendChatMessage(profile, buildChatAPIMessages([userMessage]), 'Generating...');
+  if (selection && result?.trim()) {
+    const { tabId, frameId, requestId } = selection;
+    try {
+      const response = await chrome.tabs.sendMessage(tabId,
+        { type: 'REPLACE_TEXT', newText: result, requestId }, { frameId });
+      if (response?.success) return;
+    } catch {
+      // The original tab may have closed or navigated.
+    }
+    await copyText(result);
+  }
 }
 
 // ==================== PROFILE FUNCTIONS ====================
@@ -1671,9 +1687,9 @@ Rewritten prompt (output ONLY the rewritten prompt, nothing else):`;
 let customInstructionState = null;
 let customInstructionController = null;
 
-function showCustomInstructionModal(text, isPageContent, tabId) {
+function showCustomInstructionModal(text, isPageContent, tabId, selection) {
   hideCustomInstructionModal();
-  customInstructionState = { text, isPageContent, tabId };
+  customInstructionState = { text, isPageContent, tabId, selection };
 
   if (isPageContent) {
     elements.modalContextIcon.textContent = '🌐';
@@ -1740,7 +1756,7 @@ async function handleCustomInstructionSubmit() {
 
     customInstructionController = null;
     hideCustomInstructionModal();
-    await handleIncomingAction({ prompt_template: prompt }, state.text, state.isPageContent, instruction);
+    await handleIncomingAction({ prompt_template: prompt }, state.text, state.isPageContent, instruction, state.selection);
   } catch (error) {
     if (customInstructionController === controller) {
       showStatus(elements.customInstructionStatus, error.message, 'error', 'status', 0);
@@ -1768,11 +1784,11 @@ async function acceptPanelMessage(message) {
   if (!ack?.received) return { received: false };
 
   if (message.type === 'ACTION_CREATE') {
-    handleIncomingAction(message.action, message.text, message.isPageContent).catch(error => {
+    handleIncomingAction(message.action, message.text, message.isPageContent, undefined, message.selection).catch(error => {
       showChatStatus(error.message, 'error');
     });
   } else if (message.type === 'SHOW_CUSTOM_INSTRUCTION') {
-    showCustomInstructionModal(message.text, message.isPageContent, message.tabId);
+    showCustomInstructionModal(message.text, message.isPageContent, message.tabId, message.selection);
   } else {
     switchTab('chat');
     showChatStatus(message.error, 'error');
