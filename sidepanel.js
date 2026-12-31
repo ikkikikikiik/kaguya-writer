@@ -23,7 +23,8 @@ const safeMarkdown = createSafeMarkdownParser(window.marked.Marked);
 const profileSetupMessage = 'Configure an API URL, model, and any required API key in Settings.';
 const statusTimers = new WeakMap();
 
-let conversation = { messages: [], isStreaming: false };
+let privateWindow = chrome.extension.inIncognitoContext;
+let conversation = { id: crypto.randomUUID(), messages: [], isStreaming: false };
 let activeStreamController = null;
 let messageRenderFrame = null;
 let panelWindowId;
@@ -119,12 +120,13 @@ const scrollThreshold = 50; // pixels from bottom to consider "at bottom"
 
 // Initialize
 async function init() {
+  const currentWindow = await chrome.windows.getCurrent();
+  privateWindow ||= currentWindow.incognito;
   setupEventListeners();
   await loadProfiles();
   await loadActions();
   renderChat();
 
-  const currentWindow = await chrome.windows.getCurrent();
   panelWindowId = currentWindow.id;
   setupMessageListener();
 
@@ -167,6 +169,8 @@ function setupEventListeners() {
     const loading = suggestion.dataset.action === 'summary' ? 'Summarizing…' : 'Thinking…';
     return sendPagePrompt(suggestion.textContent, loading);
   });
+  historySearch.addEventListener('input', renderHistory);
+  clearHistory.addEventListener('click', () => deleteHistory());
   elements.newChat.addEventListener('click', startNewChat);
   
   // Auto-scroll behavior
@@ -279,6 +283,11 @@ function autoResizeTextarea() {
 
 // Tab switching
 function switchTab(tabId) {
+  openRevision++;
+  if (tabId === 'history') {
+    historySearch.value = '';
+    showHistory();
+  }
   elements.tabBtns.forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabId);
   });
@@ -287,17 +296,123 @@ function switchTab(tabId) {
   });
 }
 
+// ==================== CONVERSATION HISTORY ====================
+
+const historyView = document.getElementById('history');
+const historyList = document.getElementById('historyList');
+const historyStatus = document.getElementById('historyStatus');
+const historySearch = document.getElementById('historySearch');
+const clearHistory = document.getElementById('clearHistory');
+let savedChats = [];
+let historyRevision = 0;
+let openRevision = 0;
+
+function saveConversation() {
+  if (privateWindow) return;
+  const chat = conversation;
+  chatHistory.save(chat).then(() => {
+    if (historyView.classList.contains('active')) showHistory();
+  }).catch(error => {
+    const warning = error.name === 'QuotaExceededError'
+      ? 'Storage full. Delete older chats to save this conversation.'
+      : 'Could not save this chat. Check storage or reopen the latest version from History.';
+    if (conversation === chat) showChatStatus(warning, 'error');
+    if (historyView.classList.contains('active')) historyStatus.textContent = warning;
+  });
+}
+
+async function showHistory() {
+  const revision = ++historyRevision;
+  if (privateWindow) {
+    historyStatus.textContent = 'History is disabled in incognito windows.';
+    historySearch.disabled = true;
+    return;
+  }
+  try {
+    const chats = await chatHistory.list();
+    if (revision !== historyRevision) return;
+    savedChats = chats.sort((a, b) => b.updatedAt - a.updatedAt);
+    renderHistory();
+  } catch {
+    historyStatus.textContent = 'Could not load conversation history.';
+  }
+}
+
+function renderHistory() {
+  const query = historySearch.value.trim().toLowerCase();
+  historyList.replaceChildren();
+  clearHistory.hidden = !savedChats.length;
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  for (const chat of savedChats) {
+    if (!chat.title.toLowerCase().includes(query) && !chat.preview.toLowerCase().includes(query)) continue;
+    const row = document.getElementById('historyRow').content.cloneNode(true);
+    const open = row.querySelector('.history-open');
+    if (chat.id === conversation.id) open.setAttribute('aria-current', 'true');
+    open.querySelector('span').textContent = chat.title;
+    open.querySelector('small').textContent = chat.preview;
+    open.querySelector('time').textContent = date.format(chat.updatedAt);
+    open.onclick = () => openConversation(chat.id);
+    const remove = row.querySelector('.history-delete');
+    remove.setAttribute('aria-label', 'Delete ' + chat.title);
+    remove.onclick = () => deleteHistory(chat);
+    historyList.append(row);
+  }
+  historyStatus.textContent = !savedChats.length ? 'Your conversations will appear here after you send a message.'
+    : !historyList.childElementCount ? 'No matching conversations.' : '';
+}
+
+async function openConversation(id) {
+  const revision = ++openRevision;
+  if (conversation.id === id && conversation.isStreaming) return switchTab('chat');
+  try {
+    const messages = await chatHistory.load(id);
+    if (revision !== openRevision || !historyView.classList.contains('active')) return;
+    if (!messages?.length) return showHistory();
+    if (conversation.id === id && messages.at(-1).id === conversation.messages.at(-1)?.id) {
+      return switchTab('chat');
+    }
+    if ((elements.chatInput.value.trim() || currentAttachments.some(item => !item.automatic)) &&
+        !confirm('Discard the unsent draft and open this conversation?')) return;
+    abortActiveStream();
+    switchTab('chat');
+    resetChat({ id, messages, savedId: messages.at(-1).id, isStreaming: false });
+  } catch {
+    historyStatus.textContent = 'Could not open this conversation.';
+  }
+}
+
+async function deleteHistory(chat) {
+  if (!confirm(chat ? `Delete “${chat.title}” and its attachments?` : 'Delete all conversations and their attachments? This cannot be undone.')) return;
+  openRevision++;
+  const current = conversation;
+  const deletingCurrent = !chat || current.id === chat.id;
+  if (deletingCurrent) abortActiveStream();
+  try {
+    await chatHistory.remove(chat?.id);
+    if (deletingCurrent && current === conversation && current.messages.length) startNewChat();
+    await showHistory();
+  } catch {
+    historyStatus.textContent = 'Could not delete history. Please try again.';
+  }
+}
+
 // ==================== CHAT FUNCTIONS ====================
 
 // Start a new chat
 function startNewChat() {
   abortActiveStream();
-  conversation = { messages: [], isStreaming: false };
+  resetChat({ id: crypto.randomUUID(), messages: [], isStreaming: false });
+  attachCurrentPage(true);
+}
+
+function resetChat(chat) {
+  conversation = chat;
+  elements.chatInput.value = '';
+  elements.chatInput.style.height = 'auto';
   isUserScrolledUp = false;
   showChatStatus('');
   clearAttachment();
   renderChat();
-  attachCurrentPage(true);
   elements.chatInput.focus();
 }
 
@@ -322,6 +437,7 @@ function addMessage(role, content, isStreaming = false, attachment = null, apiCo
     attachment
   };
   conversation.messages.push(message);
+  if (!isStreaming) saveConversation();
   renderMessage(message);
   scrollToBottom();
   updateChatPlaceholder();
@@ -348,6 +464,7 @@ function completeMessage(message) {
   const previous = elements.chatMessages.querySelector(`[data-message-id="${message.id}"]`);
   if (message.content) {
     renderMessage(message, previous);
+    saveConversation();
   } else {
     previous?.remove();
     conversation.messages = conversation.messages.filter(item => item !== message);

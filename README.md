@@ -13,6 +13,7 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 - **Rewrite** - Improve clarity and grammar, use a professional tone, or make text shorter.
 - **Create** - Summarize, explain, or extract action items from selected text or a page.
 - **Page chat** - Summarize the attached page or request four questions and click one to ask it.
+- **Conversation history** - Search saved chats by title or preview and pick up where you left off.
 - **Image attachments** - Drag an image from a webpage into the chat box, paste one, or choose a file.
 - **Multiple Profiles** - Switch between different AI providers
 - **Shoin (Scriptorium)** - Organize scrolls with tags, hide/unhide, edit existing scrolls
@@ -34,6 +35,10 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 | Summarize page | Right-click anywhere (no selection needed) → Summarize |
 | Attach an image | Drag an image from a webpage onto the chat box, or paste it. Images are limited to 20 MB each. |
 | Chat about content | Select text → Explain/Summarize, then ask follow-ups in chat |
+
+### Conversation history
+
+Select the clock beside **New chat** to browse conversations, newest first. Search by title or latest message preview, then select a chat to reopen it. **New chat** starts a separate conversation. Use the trash icon to delete one chat or **Delete all** to clear the entire history, including chats outside the current search.
 
 ### Right-click actions
 
@@ -71,6 +76,8 @@ Go to **Shoin** tab in the side panel to:
 - Use `{{text}}` placeholder for selected content
 
 ## Privacy
+
+- Sent messages, completed or stopped replies, and sent attachments (including images, extracted PDF text and page snapshots) are saved in this browser profile using IndexedDB. Incognito windows skip history. Opening a saved chat makes no AI request. Sending a follow-up shares the conversation context with the currently selected provider.
 
 - Opening the sidebar and switching profiles keep the page snapshot local. **Suggest questions…** sends the page heading or title, section headings, and up to 2,400 characters of text to the selected provider. **Summarize this page** sends the attached page as a chat message. Both actions can incur API charges. If the model reaches its token limit or returns only reasoning, question generation retries once with a larger token budget. Sending a chat message with a page attached shares its title, URL, and up to 5,000 characters of text with your provider. That snapshot stays in the chat history for follow-up questions.
 - If the browser supplies only an image URL, dropping it downloads the image without cookies. The image goes to your provider when you send the message.
