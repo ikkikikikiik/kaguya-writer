@@ -224,7 +224,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }, message.deliveryId);
       break;
     case 'EXTRACT_PAGE_CONTENT':
-      response = extractTabPageContent(message.tabId);
+      response = extractTabPageContent(message.tabId, message.research);
       break;
     default:
       return;
@@ -345,7 +345,7 @@ async function sendToContentScript(tabId, message, frameId = 0) {
   }
 }
 
-async function extractTabPageContent(tabId) {
+async function extractTabPageContent(tabId, research = false) {
   if (tabId == null) throw new Error('No tab was available to read.');
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) throw new Error('The tab is no longer available.');
@@ -358,7 +358,7 @@ async function extractTabPageContent(tabId) {
 
   let extracted;
   try {
-    extracted = await sendToContentScript(tabId, { type: 'GET_PAGE_CONTENT' });
+    extracted = await sendToContentScript(tabId, { type: 'GET_PAGE_CONTENT', research });
   } catch {
     throw new Error('Cannot read this page. Open a webpage the extension can access, or select text instead.');
   }

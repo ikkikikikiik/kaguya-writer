@@ -434,7 +434,9 @@ const KaguyaShared = (() => {
       const imageParts = [];
       const attachments = Array.isArray(msg.attachment) ? msg.attachment : [msg.attachment];
       for (const attachment of attachments) {
-        if (attachment?.type === 'image') {
+        if (attachment?.type === 'evidence') {
+          textParts.push(attachment.data);
+        } else if (attachment?.type === 'image') {
           imageParts.push({ type: 'image_url', image_url: { url: attachment.data } });
         } else if (attachment?.type === 'pdf') {
           textParts.push(`[Attached PDF: ${attachment.name}]\n\n${truncateAttachment(attachment.data, 'PDF')}`);

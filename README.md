@@ -13,6 +13,7 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 - **Rewrite** - Improve clarity and grammar, use a professional tone, or choose a shorter or longer rewrite.
 - **Create** - Summarize, explain, or extract action items from selected text or a page.
 - **Page chat** - Summarize the attached page or request four questions and click one to ask it.
+- **Research** - Attach multiple open tabs, PDFs and saved quotes. Compare sources and inspect the passages behind numbered citations.
 - **Conversation history** - Search every message, pin or rename chats and export them to Markdown.
 - **Quote notebook** - Save selections with their sources, organize them with notes and tags, and attach them to chat.
 - **Image attachments** - Drag an image from a webpage into the chat box, paste one, or choose a file.
@@ -49,7 +50,7 @@ Select the clock beside **New chat** and choose **Chats**. Search titles and vis
 
 Select text on a webpage and right-click → **Kaguya Writer → Save quote**. Under **History → Quotes**, search the text, page title, URL, notes or tags. Select the title to reopen the source. **Export all .md** downloads the entire notebook, including notes and tags.
 
-Choose **Attach to chat** or use the paperclip → **Saved quotes…**. Sending the message shares the quote (up to 15,000 characters), page title and source URL with your chosen provider. Notes and tags stay local. Deleting a notebook entry does not remove copies already attached to chats. Incognito windows skip both history and notebook storage.
+Choose **Attach to chat** or use the paperclip → **Saved quotes…**. Sending the message shares selected quote text, page title and source URL with your chosen provider. Notes and tags stay local. Deleting a notebook entry does not remove copies already attached to chats. Incognito windows skip both history and notebook storage.
 
 ### Right-click actions
 
@@ -70,9 +71,18 @@ Use Option on macOS. Check **Settings → Writing** for your assigned keys. If a
 
 ### Page-aware chat
 
-Opening the side panel or starting a new chat attaches a snapshot of the active webpage. Choose **Summarize this page** for an immediate summary or **Suggest questions…** to request four questions. Click a question to send it immediately with the page. Your draft stays in the composer. Both actions use the most recently attached page. Removing the last page hides the actions.
+Opening the side panel or starting a new chat attaches a snapshot of the active webpage. Choose **Summarize this page** for an immediate summary or **Suggest questions…** to request four questions. Click a question to send it immediately with the page. Your draft stays in the composer. These actions appear when the page is the only text source.
 
 Switching tabs keeps the current snapshot. Use **New chat** to start with the new page, or choose **Current page** from the attachment menu to add it to the same conversation.
+
+### Research across sources
+
+1. Select the paperclip → **Attach tabs…**. Search accessible webpages in the current window, check the ones you want and select **Attach**. Tabs marked **Sleeping** wake when selected for attachment. Discarded pages reload in the background. Frozen tabs may briefly become active while Kaguya reads them. Remove any unwanted sources from the composer, including the automatically attached page.
+2. Add text-based PDFs or saved quotes if needed. In a new chat with two or more text sources, choose **Compare** or **Summarize**. Both actions leave your draft and images in the composer. You can also type a specific question, such as “Which plans include a cancellation fee?”
+3. Select a numbered citation to inspect the passages sent with that answer. PDF excerpts show page numbers. Web links try to highlight the passage on the live page, which may have changed. **Sources sent** lists the supplied material even when the model omits citations. A citation identifies a source but does not verify the claim.
+4. Ask follow-up questions to select different passages from the same snapshots. Reopening a chat preserves earlier answers and their original excerpts. Markdown exports include source titles, URLs and PDF page numbers.
+
+Kaguya matches keywords locally and samples passages across longer documents. It can miss information, especially in scanned PDFs without extractable text. Web snapshots contain up to 250,000 characters. Chat requests include up to 6,000 characters of excerpts per source, sharing an 18,000-character budget across sources in the conversation. Titles, URLs, page labels, chat messages and images are separate from that budget. No search service, embedding API or additional API key is required.
 
 ## API Setup
 
@@ -115,7 +125,7 @@ The built-in **Adjust length** scroll uses `{{ask:Length}}` with a **Shorter** o
 
 - Sent messages, completed or stopped replies, and sent attachments (including images, extracted PDF text and page snapshots) are saved in this browser profile using IndexedDB. Incognito windows skip history. Opening a saved chat makes no AI request. Sending a follow-up shares the conversation context with the currently selected provider.
 
-- Opening the sidebar and switching profiles keep the page snapshot local. **Suggest questions…** sends the page heading or title, section headings, and up to 2,400 characters of text to the selected provider. **Summarize this page** sends the attached page as a chat message. Both actions can incur API charges. If the model reaches its token limit or returns only reasoning, question generation retries once with a larger token budget. Sending a chat message with a page attached shares its title, URL, and up to 5,000 characters of text with your provider. That snapshot stays in the chat history for follow-up questions.
+- Opening the sidebar and switching profiles keep the page snapshot local. **Suggest questions…** sends the page heading or title, section headings, and up to 2,400 characters of text to the selected provider. **Summarize this page** sends the attached page as a chat message. Both actions can incur API charges. If the model reaches its token limit or returns only reasoning, question generation retries once with a larger token budget. Sending a chat message shares source names, available URLs and selected excerpts with your provider. The larger snapshots stay in local chat history. Opening the tab picker makes no AI request.
 - If the browser supplies only an image URL, dropping it downloads the image without cookies. The image goes to your provider when you send the message.
 - All API keys stored locally in Chrome
 - Chat requests go to your selected AI provider.

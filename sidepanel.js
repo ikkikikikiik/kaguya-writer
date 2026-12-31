@@ -168,11 +168,15 @@ function setupEventListeners() {
   elements.chatMessages.addEventListener('click', (event) => {
     const suggestion = event.target.closest('.suggestion');
     if (!suggestion) return;
+    if (suggestion.dataset.action === 'compare' || suggestion.dataset.action === 'summaries') {
+      return sourcesUI.sendSources(suggestion.dataset.action);
+    }
     if (suggestion.dataset.action === 'questions') return suggestQuestions();
     const loading = suggestion.dataset.action === 'summary' ? 'Summarizing…' : 'Thinking…';
     return sendPagePrompt(suggestion.textContent, loading);
   });
   library.setup();
+  sourcesUI.setup();
   elements.newChat.addEventListener('click', startNewChat);
   
   // Auto-scroll behavior
@@ -459,6 +463,8 @@ function renderMessage(message, previous = null) {
     msgEl.querySelector('.message-actions').prepend(save);
   }
 
+  if (!message.isStreaming) sourcesUI.render(msgEl, message.sources);
+
   // Add copy handler
   const copyBtn = msgEl.querySelector('.message-copy-btn');
   if (copyBtn) {
@@ -572,11 +578,12 @@ async function handleSendMessage() {
   elements.chatInput.value = '';
   elements.chatInput.style.height = 'auto';
   clearAttachment();
-  await sendChatMessage(profile, buildChatAPIMessages(conversation.messages), 'Thinking...');
+  await sendChatMessage(profile, conversation.messages, 'Thinking...');
 }
 
 function setStreaming(isStreaming) {
   conversation.isStreaming = isStreaming;
+  sourcesUI.updateCompare();
   const button = elements.sendMessage;
   const label = isStreaming ? 'Stop' : 'Send';
   button.classList.toggle('streaming', isStreaming);
@@ -596,12 +603,16 @@ function abortActiveStream() {
   setStreaming(false);
 }
 
-async function sendChatMessage(profile, messages, loadingMessage) {
+async function sendChatMessage(profile, turns, loadingMessage) {
+  const prepared = research.prepare(turns);
+  const messages = buildChatAPIMessages(prepared.turns);
+  if (prepared.sources.length) messages.unshift({ role: 'system', content: research.instructions });
   const controller = new AbortController();
   activeStreamController = controller;
   setStreaming(true);
   showChatStatus(loadingMessage, 'loading');
   const message = addMessage('assistant', '', true);
+  if (prepared.sources.length) message.sources = prepared.sources;
 
   try {
     for await (const chunk of streamOpenAIChat(profile, messages, { signal: controller.signal })) {
@@ -675,7 +686,7 @@ async function handleIncomingAction(action, text, isPageContent = false, display
     showChatStatus(profileSetupMessage, 'error');
     return;
   }
-  const result = await sendChatMessage(profile, buildChatAPIMessages([userMessage]), 'Generating...');
+  const result = await sendChatMessage(profile, [userMessage], 'Generating...');
   if (selection && result?.trim()) {
     const { tabId, frameId, requestId } = selection;
     try {
@@ -1436,14 +1447,22 @@ function renderPageActions() {
   const welcome = elements.chatMessages.querySelector('.chat-welcome');
   const attachment = currentAttachments.findLast(item => item.type === 'page');
   const profile = getActiveProfile();
-  if (pageActions && pageActions.welcome === welcome && pageActions.attachment === attachment &&
+  sourcesUI.updateCompare();
+  const multiSource = currentAttachments.filter(research.isSource).length >= 2;
+  if (!multiSource && pageActions && pageActions.welcome === welcome && pageActions.attachment === attachment &&
       pageActions.profile === profile) return;
 
   pageActions?.controller?.abort();
   pageActions = null;
   if (!welcome) return;
-  welcome.classList.add('hidden');
-  if (!attachment?.data?.content || attachment.loading) return;
+  welcome.classList.toggle('hidden', !multiSource);
+  welcome.querySelector('[data-action="summary"]').classList.toggle('hidden', multiSource);
+  if (multiSource || !attachment?.data?.content || attachment.loading) {
+    welcome.querySelector('[data-action="questions"]').classList.add('hidden');
+    welcome.querySelector('.question-list').classList.add('hidden');
+    welcome.querySelector('.question-status').textContent = '';
+    return;
+  }
 
   const button = welcome.querySelector('[data-action="questions"]');
   const list = welcome.querySelector('.question-list');
@@ -1470,7 +1489,7 @@ function sendPagePrompt(prompt, loading) {
   addMessage('user', prompt, false, [attachment]);
   currentAttachments = currentAttachments.filter(item => item !== attachment);
   showAttachmentPreview();
-  return sendChatMessage(profile, buildChatAPIMessages(conversation.messages), loading);
+  return sendChatMessage(profile, conversation.messages, loading);
 }
 
 async function generateQuestions(profile, excerpt, signal) {
@@ -1553,26 +1572,32 @@ async function suggestQuestions() {
   }
 }
 
-async function extractPageContent(tabId) {
-  const response = await chrome.runtime.sendMessage({ type: 'EXTRACT_PAGE_CONTENT', tabId });
+async function extractPageContent(tabId, research = false) {
+  const response = await chrome.runtime.sendMessage({ type: 'EXTRACT_PAGE_CONTENT', tabId, research });
   if (!response?.success) throw new Error(response?.error || 'Could not extract page content.');
   return response;
 }
 
-async function attachCurrentPage(automatic = false) {
+async function attachCurrentPage(automatic = false, chosenTab = null) {
   if (!automatic) hideAttachMenu();
-  const attachment = { type: 'page', name: 'Current page', loading: true, automatic };
+  const attachment = { type: 'page', name: chosenTab?.title || 'Current page', loading: true, automatic };
   currentAttachments.push(attachment);
   showAttachmentPreview();
 
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const page = await extractPageContent(tab?.id);
+    let page;
+    if (chosenTab) {
+      attachment.controller = new AbortController();
+      page = await sourcesUI.readTab(chosenTab, attachment.controller.signal);
+      delete attachment.controller;
+    } else {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      page = await extractPageContent(tab?.id, true);
+    }
     if (!currentAttachments.includes(attachment)) return;
     if (automatic && !/^https?:/.test(page.url)) throw new Error('Unsupported page');
-    const content = page.content.slice(0, 5000);
-    const sections = (page.sections || []).filter(section => content.includes(section));
-    attachment.data = { ...page, content, sections };
+    const sections = (page.sections || []).filter(section => page.content.includes(section));
+    attachment.data = { ...page, sections };
     currentAttachments = currentAttachments.filter(item =>
       item === attachment || item.type !== 'page' || item.data?.url !== page.url);
     attachment.name = attachment.data.title || attachment.name;
@@ -1580,6 +1605,7 @@ async function attachCurrentPage(automatic = false) {
   } catch (error) {
     if (currentAttachments.includes(attachment)) {
       currentAttachments = currentAttachments.filter(item => item !== attachment);
+      if (chosenTab) return attachment.name + ': ' + error.message;
       if (!automatic) showChatStatus(error.message, 'error');
     }
   } finally {

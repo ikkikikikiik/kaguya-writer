@@ -97,6 +97,8 @@
 
     <template id="welcome">
       <div class="chat-welcome hidden" role="group" aria-label="Page actions">
+        <button class="suggestion hidden" data-action="compare"></button>
+        <button class="suggestion hidden" data-action="summaries"></button>
         <button class="suggestion" data-action="summary">Summarize this page</button>
         <button class="suggestion" data-action="questions">Suggest questions…</button>
         <div class="question-list hidden" aria-live="polite"></div>
@@ -117,6 +119,7 @@
 
         <div class="chat-input-area">
           <div id="chatStatus" class="chat-status" role="status"></div>
+          <button id="compareSources" class="hidden">Compare sources</button>
           <div id="attachmentPreview" class="attachment-preview hidden">
             <div id="attachmentsList" class="attachments-list"></div>
             <button id="clearAllAttachments" class="clear-all-btn">Clear all</button>
@@ -148,6 +151,10 @@
                       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h6"/>
                     </svg>
                     Attach PDF…
+                  </button>
+                  <button class="attach-option" id="attachTabs">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="15" height="14" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v11M3 12h15"/></svg>
+                    Attach tabs…
                   </button>
                   <button class="attach-option" id="attachPage">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -453,6 +460,24 @@ Use {{text}} as a placeholder for the selected text."></textarea>
     </div>
   </div>
 
+  <dialog id="tabPicker" class="modal-content research-dialog" aria-labelledby="tabsTitle">
+    <h3 id="tabsTitle">Attach tabs</h3>
+    <p class="modal-subtitle">Choose pages in this window. Text stays local until you send a message.</p>
+    <div class="form-group"><input id="tabFilter" type="search" aria-label="Search tabs" placeholder="Search tabs"></div>
+    <div id="tabChoices"></div>
+    <p id="tabStatus" class="modal-subtitle" role="status"></p>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="cancelTabs">Cancel</button>
+      <button class="btn btn-primary" id="addTabs" disabled>Attach</button>
+    </div>
+  </dialog>
+  <dialog id="sourceReader" class="modal-content research-dialog" aria-labelledby="readerTitle">
+    <h3 id="readerTitle"></h3>
+    <p class="modal-subtitle" id="readerInfo"></p>
+    <div id="readerPassages"></div>
+    <form method="dialog"><button class="btn btn-secondary">Close</button></form>
+  </dialog>
+
   <dialog id="scrollRunner" class="modal-content" aria-labelledby="runHeading">
     <form id="runForm">
       <h2 id="runHeading">Run scroll</h2>
@@ -476,6 +501,8 @@ Use {{text}} as a placeholder for the selected text."></textarea>
   <script src="pdf.min.js"></script>
   <script src="shared.js"></script>
   <script src="history.js"></script>
+  <script src="research.js"></script>
+  <script src="sources.js"></script>
   <script src="library.js"></script>
   <script src="sidepanel.js"></script>
 </body>

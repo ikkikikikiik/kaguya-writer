@@ -219,6 +219,14 @@ const library = (() => {
           body.push('Attachment: ' + item.name);
           if (item.type === 'quote') body.push(markdownQuote(item.data.text, item.data.url));
         }
+        if (message.sources?.length) {
+          const references = message.sources.map((source, index) => {
+            const pages = [...new Set(source.passages.map(p => p.page).filter(Boolean))];
+            const detail = pages.length ? ' (pages ' + pages.join(', ') + ')' : '';
+            return '- [' + (index + 1) + '] ' + source.name + detail + (source.url ? ' — ' + source.url : '');
+          });
+          body.push('### Sources sent\n\n' + references.join('\n'));
+        }
         return '## ' + (message.role === 'user' ? 'You' : 'Kaguya') + '\n\n' + body.join('\n\n');
       });
       downloadMarkdown(chat.title, ['# ' + chat.title, ...sections].join('\n\n') + '\n');

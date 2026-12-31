@@ -49,7 +49,7 @@
         try {
           sendResponse({
             success: true,
-            content: extractPageContent(),
+            ...extractPageContent(message.research ? 250000 : 20000),
             heading: document.querySelector('h1')?.innerText?.trim(),
             sections: [...document.querySelectorAll('h2, h3')]
               .filter(el => !el.closest('nav, aside, footer'))
@@ -400,8 +400,8 @@
     if (activeToast?.id === 'kaguya-writer-generating') dismissToast();
   }
 
-  function extractPageContent() {
-    if (!document.body) return '';
+  function extractPageContent(maxLength) {
+    if (!document.body) return { content: '' };
 
     const contentSelectors = [
       'article', 'main', '[role="main"]', '.content', '.post-content',
@@ -444,7 +444,8 @@
     }
     if (!text) text = cleanText(document.body);
 
-    const maxLength = 20000;
-    return text.length > maxLength ? text.slice(0, maxLength) + '\n\n[Page content truncated due to length...]' : text;
+    const truncated = text.length > maxLength;
+    const suffix = truncated && maxLength === 20000 ? '\n\n[Page content truncated due to length...]' : '';
+    return { content: text.slice(0, maxLength) + suffix, truncated };
   }
 })();
