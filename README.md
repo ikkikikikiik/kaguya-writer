@@ -53,7 +53,7 @@ Enable **Settings → Writing → Preview rewrites before applying** to see addi
 | Default shortcut | Action |
 |---|---|
 | Alt+Shift+K | Choose a visible scroll for text selected in the main page |
-| Alt+Shift+Y | Open Kaguya Writer |
+| Alt+Shift+Y | Toggle Kaguya Writer |
 
 Use Option on macOS. Check **Settings → Writing** for your assigned keys. If a shortcut conflicts with another extension or the OS, use **Customize shortcuts** to reassign it. For embedded editors in frames, use the right-click menu.
 

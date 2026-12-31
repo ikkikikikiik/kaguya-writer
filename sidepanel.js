@@ -1915,7 +1915,7 @@ async function setupWritingSettings() {
   document.getElementById('configureKeys').onclick = () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
   const commands = await chrome.commands.getAll();
   document.getElementById('shortcutGuide').textContent = commands.map(command =>
-    (command.name === 'run-scroll' ? 'Choose a scroll' : 'Open Kaguya') + ' · ' + (command.shortcut || 'Unassigned')
+    (command.name === 'run-scroll' ? 'Choose a scroll' : 'Toggle Kaguya') + ' · ' + (command.shortcut || 'Unassigned')
   ).join('\n');
 }
 

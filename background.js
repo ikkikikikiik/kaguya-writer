@@ -384,6 +384,5 @@ async function handleRewriteMode(action, selectedText, { tabId, frameId, request
   }
 }
 
-chrome.action.onClicked.addListener(tab => {
-  chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
-});
+// The toolbar button and _execute_action share the browser's native panel toggle.
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
