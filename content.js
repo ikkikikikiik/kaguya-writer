@@ -34,7 +34,7 @@
           .finally(() => hideGeneratingToast());
         return true;
       case 'SHOW_TOAST':
-        showToast(message.message, 'error', message.duration || 3000);
+        showToast(message.message, message.success ? 'success' : 'error', message.duration || 3000);
         sendResponse({ success: true });
         break;
       case 'GENERATING_START':

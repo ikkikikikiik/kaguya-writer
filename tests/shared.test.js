@@ -274,7 +274,7 @@ test('legacy settings migrate when profiles are missing or empty and existing pr
 test('Shoin has three default scrolls for each mode', () => {
   const labels = mode => DEFAULT_ACTIONS.filter(action => action.mode === mode).map(action => action.label);
   assert.deepEqual(labels('create'), ['Summarize', 'Explain', 'Extract action items']);
-  assert.deepEqual(labels('rewrite'), ['Improve', 'Professional', 'Make shorter']);
+  assert.deepEqual(labels('rewrite'), ['Improve', 'Professional', 'Adjust length']);
   assert.ok(DEFAULT_ACTIONS.every(action => action.prompt_template.includes('{{text}}')));
 });
 
@@ -420,12 +420,29 @@ test('scroll naming preserves provider errors without retrying them', async t =>
   assert.equal(mock.mock.calls.length, 1);
 });
 
-test('scroll fields are unique, explicit and substituted without recursively expanding input', () => {
-  const template = '{{ask}} {{language}} {{title}} {{url}} {{clipboard}} {{ask}} {{text}} {{other}}';
-  assert.deepEqual(shared.scrollVariables(template), ['ask', 'language', 'title', 'url', 'clipboard']);
-  const fields = { ask: '$&', language: 'French', title: '{{text}}', url: 'https://example.org', clipboard: '{{ask}}' };
-  assert.equal(applyPromptTemplate(template, '{{url}}', false, fields),
-    '$& French {{text}} https://example.org {{ask}} $& {{url}} {{other}}');
+test('named questions share answers, respect order and do not expand answers or selected text', () => {
+  const template = '{{ask:Tone}} {{ask:Key points}} {{ask: Tone }} {{text}} {{other}}';
+  assert.deepEqual(shared.scrollVariables(template), ['Tone', 'Key points']);
+  const fields = { Tone: '$&', 'Key points': '{{text}}\nSecond line' };
+  assert.equal(applyPromptTemplate(template, '{{ask:Tone}}', false, fields),
+    '$& {{text}}\nSecond line $& {{ask:Tone}} {{other}}');
+  assert.deepEqual(shared.scrollVariables('{{ask: }} {{ask}} {{url}} {{title}} {{language}} {{clipboard}}'), []);
+});
+
+test('Adjust length upgrades the original scroll and preserves custom edits and preferences', () => {
+  const original = {
+    id: 'length-shorter', mode: 'rewrite', label: 'Make shorter', hidden: true, profileId: 'local',
+    prompt_template: 'Rewrite the following text to be more concise and shorter.\n\n{{text}}',
+    tags: ['personal'], createdAt: 10000
+  };
+  const { actions, changed } = migrateStoredActions([original]);
+  assert.equal(changed, true);
+  assert.deepEqual(actions[0], { ...original, label: 'Adjust length',
+    prompt_template: DEFAULT_ACTIONS.find(item => item.id === original.id).prompt_template });
+  assert.deepEqual(shared.scrollVariables(actions[0].prompt_template), ['Length']);
+  assert.equal(migrateStoredActions(actions).changed, false);
+  const edited = { ...original, prompt_template: 'Cut to ten words: {{text}}' };
+  assert.deepEqual(migrateStoredActions([edited]), { actions: [edited], changed: false });
 });
 
 test('rewrite previews preserve both texts including whitespace and long replacements', () => {

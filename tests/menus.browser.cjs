@@ -38,7 +38,7 @@ async function testMenus() {
     });
     const titles = context => items.filter(item => item.contexts.includes(context)).map(item => item.title);
     assert.deepEqual(titles('page').sort(), ['Explain', 'Extract action items', 'Japanese translation', 'Summarize']);
-    assert.deepEqual(titles('selection').sort(), [...titles('page'), 'Improve', 'Professional', 'Make shorter'].sort());
+    assert.deepEqual(titles('selection').sort(), [...titles('page'), 'Improve', 'Professional', 'Adjust length', 'Save quote'].sort());
     const panel = await context.newPage();
     await panel.goto('chrome-extension://' + new URL(worker.url()).hostname + '/sidepanel.html');
     await panel.click('[data-tab=shoin]');
@@ -46,7 +46,7 @@ async function testMenus() {
     assert.equal(await panel.locator('.scroll-card:not(.hidden-scroll)').count(), 7);
     await panel.evaluate(() => startScrollRun({ text: 'Test selection' }));
     const labels = await panel.locator('#scrollPicker option').allTextContents();
-    assert.deepEqual(labels.map(label => label.split(' · ')[1]).sort(), titles('selection').sort());
+    assert.deepEqual(labels.map(label => label.split(' · ')[1]).sort(), titles('selection').filter(title => title !== 'Save quote').sort());
   } finally {
     await context.close();
   }

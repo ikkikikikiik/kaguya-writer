@@ -1,6 +1,6 @@
 // Kaguya Writer - Background Service Worker
 
-importScripts('shared.js');
+importScripts('shared.js', 'history.js');
 
 const {
   migrateStoredActions,
@@ -117,6 +117,7 @@ async function rebuildContextMenus() {
   const selectionMenu = { parentId: 'kaguya-writer-selection', contexts: ['selection'] };
   await createContextMenu({ id: selectionMenu.parentId, title: 'Kaguya Writer', contexts: selectionMenu.contexts });
   await createContextMenu({ ...selectionMenu, id: 'sel-custom-instruction', title: '✨ Custom Instruction...' });
+  await createContextMenu({ ...selectionMenu, id: 'save-quote', title: 'Save quote' });
   if (rewriteActions.length || createActions.length) {
     await createContextMenu({ ...selectionMenu, id: 'sep-selection-custom', type: 'separator' });
   }
@@ -243,12 +244,35 @@ function runShortcut(command, tab) {
   return Promise.all([capture, opened]).then(([result]) => {
     if (!result?.text?.trim()) throw new Error('Select text on the page before choosing a scroll.');
     return deliverToSidePanel(tab.windowId, {
-      type: 'RUN_SCROLL', text: result.text, selection, title: tab.title, url: tab.url
+      type: 'RUN_SCROLL', text: result.text, selection
     });
   }).catch(error => deliverToSidePanel(tab.windowId, { type: 'STREAM_ERROR', error: error.message }));
 }
 
+async function saveQuote(info, tab) {
+  const notify = (message, success = false) => sendToContentScript(tab.id,
+    { type: 'SHOW_TOAST', message, success }, info.frameId ?? 0);
+  if (tab.incognito) return notify('Quotes are disabled in incognito windows.');
+  const text = info.selectionText?.trim();
+  if (!text) return notify('Select some text to save first.');
+  const url = info.pageUrl || tab.url || '';
+  try {
+    await chatHistory.addQuote({
+      id: crypto.randomUUID(), text, title: tab.title || 'Untitled page',
+      url: /^https?:\/\//i.test(url) ? url : '', createdAt: Date.now(), notes: '', tags: []
+    });
+  } catch {
+    return notify('Could not save quote. Check local storage.');
+  }
+  chrome.runtime.sendMessage({ type: 'QUOTES_CHANGED' }).catch(() => {});
+  return notify('Quote saved in History → Quotes.', true);
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'save-quote' && tab?.id != null) {
+    saveQuote(info, tab).catch(console.error);
+    return;
+  }
   // Encode panel routing in the menu so open() runs in the click gesture even on cold starts.
   const panelRewrite = String(info.menuItemId).startsWith('panel-');
   const parsed = parseMenuItemId(String(info.menuItemId).replace(/^panel-/, ''));
@@ -299,10 +323,9 @@ async function handleContextMenuClick(info, tab, parsed, customInstruction, pane
 
   const isPageContent = parsed.context === 'page';
   try {
-    const page = isPageContent ? await extractTabPageContent(tab.id) : tab;
+    const content = isPageContent ? (await extractTabPageContent(tab.id)).content : text;
     await deliverToSidePanel(tab.windowId, {
-      type: 'RUN_SCROLL', action, text: isPageContent ? page.content : text,
-      title: page.title, url: page.url, selection, isPageContent
+      type: 'RUN_SCROLL', action, text: content, selection, isPageContent
     });
   } catch (error) {
     await deliverToSidePanel(tab.windowId, { type: 'STREAM_ERROR', error: error.message });

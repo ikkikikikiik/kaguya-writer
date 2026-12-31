@@ -255,7 +255,7 @@ button:disabled { cursor: default; }
   to { opacity: 0.35; }
 }
 
-.message-copy-btn {
+.message-copy-btn, .save-scroll-btn {
   display: grid;
   place-items: center;
   width: 28px;
@@ -273,7 +273,7 @@ button:disabled { cursor: default; }
   height: 15px;
 }
 
-.message-copy-btn:is(:hover, :focus-visible) {
+:is(.message-copy-btn, .save-scroll-btn):is(:hover, :focus-visible) {
   color: var(--text);
   background: var(--hover);
 }
@@ -1021,15 +1021,18 @@ button:disabled { cursor: default; }
 .history-delete:hover, #clearHistory:hover { color: var(--danger); }
 
 .variable-help { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.variable-help p { margin-top: 6px; }
+.variable-help code { color: var(--text); }
+#runFields textarea { min-height: 3.5em; }
 .variable-help summary, #configureKeys { color: var(--accent); cursor: pointer; }
 #previewRewrites { accent-color: var(--accent); }
 #shortcutGuide { white-space: pre-line; margin: 12px 0 4px; }
-#scrollRunner {
+#scrollRunner, #libraryEditor {
   width: min(420px, calc(100% - 24px));
   color: var(--text);
   background-color: #101931f5;
 }
-#scrollRunner::backdrop { background: #03071999; }
+#scrollRunner::backdrop, #libraryEditor::backdrop { background: #03071999; }
 #runForm { display: flex; flex-direction: column; max-height: calc(100dvh - 64px); }
 #runHeading { font-size: 17px; }
 #runFields, #runDiff { overflow-y: auto; }
@@ -1042,3 +1045,27 @@ button:disabled { cursor: default; }
 #scrollRunner .btn { padding-inline: 6px; min-width: 0; }
 #runDiff :is(del, ins) { padding: 1px 3px; border-radius: 4px; }
 #runDiff del + ins { margin-inline-start: 4px; }
+
+/* Chats and quote notebook */
+.message-actions, .library-tabs, .library-actions { display: flex; align-items: center; gap: 4px; }
+.library-tabs { background: #080d2160; border-radius: 14px; padding: 3px; }
+.library-tabs button, .library-actions button { padding: 6px 12px; border-radius: 11px; font-size: 13px; color: var(--muted); }
+.library-tabs [aria-pressed=true] { background: var(--glass), #709be030; box-shadow: var(--rim); color: var(--text); }
+.history-row { flex-wrap: wrap; }
+.history-more { color: var(--muted); height: 34px; width: 32px; border-radius: 12px; font-size: 12px; }
+.history-more:hover, .history-more[aria-expanded=true], .library-actions button:hover, .library-tabs button:hover { background-color: var(--hover); color: var(--text); }
+.library-actions { flex-basis: 100%; flex-wrap: wrap; margin: 0 6px 6px; border-top: 1px solid var(--border); padding-top: 5px; }
+.library-actions button { font-size: 12px; padding-inline: 9px; }
+#exportQuotes, .library-actions .use-quote, .history-open.pinned span::before { color: var(--accent); }
+.history-open.pinned span::before { content: "★ "; }
+#exportQuotes, #historyStatus { font-size: 13px; }
+#historyStatus { line-height: 1.6; }
+.quote-card { margin-bottom: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--glass); box-shadow: var(--rim); overflow-wrap: anywhere; }
+.quote-card a { color: var(--accent); font-size: 13px; text-decoration: none; }
+.quote-card a[href]:hover { text-decoration: underline; }
+.quote-card blockquote { margin: 10px 0; padding-left: 10px; border-left: 2px solid var(--accent); white-space: pre-wrap; max-height: 38vh; overflow: auto; }
+.quote-card small, .quote-notes { color: var(--muted); white-space: pre-wrap; }
+.quote-notes { font-size: 13px; margin-bottom: 6px; }
+.quote-card .library-actions { margin: 10px -4px -6px; }
+.library-actions .delete-quote:hover { color: var(--danger); }
+.message.search-match { outline: 1px solid var(--accent); outline-offset: 4px; border-radius: 12px; }

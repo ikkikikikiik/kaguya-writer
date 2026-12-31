@@ -69,12 +69,12 @@ const KaguyaShared = (() => {
     },
     {
       id: 'length-shorter',
-      label: 'Make shorter',
-      prompt_template: 'Rewrite the following text to be more concise and shorter.\n\n{{text}}',
+      label: 'Adjust length',
+      prompt_template: 'Make the following text {{ask:Length}}. Preserve the meaning and tone. Do not invent facts.\n\n{{text}}',
       mode: 'rewrite',
       category: 'length',
       createdAt: 10000,
-      tags: ['length', 'condense']
+      tags: ['length', 'rewrite']
     }
   ];
 
@@ -121,6 +121,17 @@ const KaguyaShared = (() => {
 
     const updatedActions = retained.map(action => {
       const defaults = DEFAULT_ACTIONS.find(item => item.id === action.id);
+      // Upgrade the original length scroll without replacing user edits or preferences.
+      if (action.id === 'length-shorter' && action.label === 'Make shorter' &&
+          action.mode === 'rewrite' && action.prompt_template === 'Rewrite the following text to be more concise and shorter.\n\n{{text}}') {
+        changed = true;
+        const originalTags = action.tags === undefined || JSON.stringify(action.tags) === '["length","condense"]';
+        return {
+          ...action, label: defaults.label, prompt_template: defaults.prompt_template,
+          tags: originalTags ? [...defaults.tags] : action.tags,
+          createdAt: action.createdAt ?? defaults.createdAt
+        };
+      }
       if (!defaults || (action.tags !== undefined && action.createdAt !== undefined)) return action;
 
       changed = true;
@@ -155,16 +166,25 @@ const KaguyaShared = (() => {
     };
   }
 
+  const templateField = /{{(?:text|ask:([^{}\r\n]+))}}/g;
+
   function scrollVariables(template) {
-    return [...new Set(Array.from(template.matchAll(/{{(title|url|language|ask|clipboard)}}/g), m => m[1]))];
+    const fields = new Set();
+    for (const [, label] of template.matchAll(templateField)) {
+      if (label?.trim()) fields.add(label.trim());
+    }
+    return [...fields];
   }
 
   function applyPromptTemplate(template, text, includeGlobalInstructions = true, variables = {}) {
     const safeText = String(text ?? '');
     const source = String(template ?? '');
-    // Substitute once so text and variable values can safely contain other placeholders.
-    const filled = source.replace(/{{(text|title|url|language|ask|clipboard)}}/g, (token, name) =>
-      name === 'text' ? safeText : variables[name] ?? token);
+    // Substitute once so text and answers can safely contain other placeholders.
+    const filled = source.replace(templateField, (token, label) => {
+      if (label === undefined) return safeText;
+      const name = label.trim();
+      return name && Object.hasOwn(variables, name) ? variables[name] : token;
+    });
     const prompt = source.includes('{{text}}') || !safeText ? filled : filled + '\n\n' + safeText;
     return includeGlobalInstructions ? GLOBAL_INSTRUCTIONS + prompt : prompt;
   }
@@ -418,6 +438,9 @@ const KaguyaShared = (() => {
           imageParts.push({ type: 'image_url', image_url: { url: attachment.data } });
         } else if (attachment?.type === 'pdf') {
           textParts.push(`[Attached PDF: ${attachment.name}]\n\n${truncateAttachment(attachment.data, 'PDF')}`);
+        } else if (attachment?.type === 'quote') {
+          const { text, url } = attachment.data;
+          textParts.push(`[Saved quote: ${attachment.name}]\n${url ? url + '\n' : ''}${truncateAttachment(text, 'Quote')}`);
         } else if (attachment?.type === 'page') {
           const { title, url, content } = attachment.data;
           textParts.push(`[Attached Webpage: ${title || attachment.name}]\nURL: ${url}\n\n${truncateAttachment(content, 'Page content')}`);

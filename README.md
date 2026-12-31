@@ -10,10 +10,11 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 
 ## Features
 
-- **Rewrite** - Improve clarity and grammar, use a professional tone, or make text shorter.
+- **Rewrite** - Improve clarity and grammar, use a professional tone, or choose a shorter or longer rewrite.
 - **Create** - Summarize, explain, or extract action items from selected text or a page.
 - **Page chat** - Summarize the attached page or request four questions and click one to ask it.
-- **Conversation history** - Search saved chats by title or preview and pick up where you left off.
+- **Conversation history** - Search every message, pin or rename chats and export them to Markdown.
+- **Quote notebook** - Save selections with their sources, organize them with notes and tags, and attach them to chat.
 - **Image attachments** - Drag an image from a webpage into the chat box, paste one, or choose a file.
 - **Multiple Profiles** - Switch between different AI providers
 - **Shoin (Scriptorium)** - Organize scrolls with tags, hide/unhide, edit existing scrolls
@@ -38,7 +39,17 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 
 ### Conversation history
 
-Select the clock beside **New chat** to browse conversations, newest first. Search by title or latest message preview, then select a chat to reopen it. **New chat** starts a separate conversation. Use the trash icon to delete one chat or **Delete all** to clear the entire history, including chats outside the current search.
+Select the clock beside **New chat** and choose **Chats**. Search titles and visible messages, including conversations from earlier releases. Select a matching snippet to jump to the first matching message. Search excludes hidden instructions and attachment contents.
+
+- Use **•••** to pin, rename or export a chat. Pinned chats appear first. Markdown exports include visible messages, attachment names and attached quotes with their sources. Images, PDFs and page snapshots are omitted.
+- Select the bookmark beneath one of your prompts to open **Save as scroll**. Edit the template, give it a name and choose **Craft Scroll**. Use `{{text}}` where the selected text should go.
+- The trash icon deletes a chat. **Delete all** clears every conversation, including pinned chats and chats outside the search. Saved quotes are separate.
+
+### Quote notebook
+
+Select text on a webpage and right-click → **Kaguya Writer → Save quote**. Under **History → Quotes**, search the text, page title, URL, notes or tags. Select the title to reopen the source. **Export all .md** downloads the entire notebook, including notes and tags.
+
+Choose **Attach to chat** or use the paperclip → **Saved quotes…**. Sending the message shares the quote (up to 15,000 characters), page title and source URL with your chosen provider. Notes and tags stay local. Deleting a notebook entry does not remove copies already attached to chats. Incognito windows skip both history and notebook storage.
 
 ### Right-click actions
 
@@ -88,15 +99,17 @@ Go to **Shoin** tab in the side panel to:
 
 ### Template variables
 
-Try `Translate {{text}} into {{language}}. {{ask}}`. When running the scroll, enter a target language and instructions such as “Keep product names unchanged.” Review the extra fields before sending. These values become part of the prompt.
+Use `{{text}}` for the selected text or page. Use `{{ask:Field name}}` to collect an answer each time you run a scroll. Choose a label that tells you what to enter.
 
-| Variable | Value |
+| Example template | What you enter |
 |---|---|
-| `{{text}}` | Selected text or page content |
-| `{{title}}`, `{{url}}` | Editable page title and address. Remove sensitive URL parameters before sending. |
-| `{{language}}` | Target language you enter |
-| `{{ask}}` | Instructions you enter each time |
-| `{{clipboard}}` | Text you paste manually. Kaguya never reads your clipboard automatically. |
+| `Translate {{text}} into {{ask:Target language}}.` | Japanese |
+| `Write a {{ask:Tone}} reply to {{text}}. Include {{ask:Key points}}.` | A tone and a list of points |
+| `Summarize {{text}} in {{ask:Word count}} words.` | 100 |
+
+Reusing the same label asks once and inserts the answer everywhere it appears. You can paste multiple lines into a field. Answers become part of the prompt sent to the scroll's provider.
+
+The built-in **Adjust length** scroll uses `{{ask:Length}}` with a **Shorter** or **Longer** dropdown. Other scrolls accept free text.
 
 ## Privacy
 

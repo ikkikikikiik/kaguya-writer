@@ -91,7 +91,7 @@ async function testWriting() {
     await panel.click('#newScrollBtn');
     await panel.fill('#scrollName', 'Translate');
     await panel.selectOption('#scrollMode', 'create');
-    await panel.fill('#scrollPrompt', 'Translate to {{language}}. Use {{title}}. {{text}}');
+    await panel.fill('#scrollPrompt', 'Translate to {{ask:Target language}}. Use {{ask:Tone}}. {{text}}');
     await panel.selectOption('#scrollProfile', 'two');
     await panel.click('#craftScrollBtn');
     await panel.waitForSelector('.scroll-card');
@@ -108,11 +108,11 @@ async function testWriting() {
       }
     });
     await panel.selectOption('#scrollPicker', { label: 'Create · Translate' });
-    assert.equal(await panel.inputValue('#variable-title'), 'Editor');
-    await panel.fill('#variable-language', 'French');
+    await panel.getByLabel('Target language', { exact: true }).fill('French');
+    await panel.getByLabel('Tone', { exact: true }).fill('formal language');
     await panel.click('#submitRun');
     await panel.waitForSelector('.message.assistant .message-copy-btn');
-    assert.match(requests.at(-1).messages.at(-1).content, /Translate to French. Use Editor. We need support./);
+    assert.match(requests.at(-1).messages.at(-1).content, /Translate to French. Use formal language. We need support./);
     assert.equal(requests.at(-1).model, 'edit');
     assert.equal(await editor.inputValue(), 'We need support.');
     assert.equal(await panel.inputValue('#chatProfile'), 'one');
@@ -140,6 +140,24 @@ async function testWriting() {
     });
     assert.equal(model, 'edit');
     assert.equal(await editor.inputValue(), 'Instant edit');
+    for (const length of ['shorter', 'longer']) {
+      await editor.fill('We needs help.');
+      await editor.selectText();
+      await editor.dispatchEvent('contextmenu');
+      await worker.evaluate(async () => {
+        const [tab] = await chrome.tabs.query({ url: 'https://example.org/editor' });
+        const info = { selectionText: 'We needs help.', editable: true, menuItemId: 'panel-sel-rewrite-length-shorter' };
+        await handleContextMenuClick(info, tab, { actionId: 'length-shorter', mode: 'rewrite', context: 'sel' }, false, Promise.resolve());
+      });
+      const choice = panel.getByLabel('Length', { exact: true });
+      await choice.waitFor();
+      assert.equal(await choice.evaluate(element => element.checkValidity()), false);
+      await choice.selectOption(length);
+      await panel.click('#submitRun');
+      await panel.waitForSelector('#scrollRunner', { state: 'hidden' });
+      assert.ok(requests.at(-1).messages.at(-1).content.includes('Make the following text ' + length + '.'));
+      assert.equal(await editor.inputValue(), 'We need support.');
+    }
     await worker.evaluate(async () => {
       const { profiles } = await chrome.storage.local.get('profiles');
       await chrome.storage.local.set({ profiles: profiles.slice(0, 1) });
@@ -153,7 +171,7 @@ async function testWriting() {
     });
     await panel.getByText(/profile was deleted/).waitFor();
     assert.equal(await panel.isDisabled('#submitRun'), true);
-    assert.equal(requests.length, 5);
+    assert.equal(requests.length, 7);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

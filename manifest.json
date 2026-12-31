@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kaguya Writer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A customizable AI toolkit via the browser context menu",
   "permissions": [
     "contextMenus",

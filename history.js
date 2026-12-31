@@ -1,15 +1,39 @@
-// Keep large attachments out of the list query. Both stores change atomically.
+// Keep large attachments out of the list query. Save transcripts, summary and search text atomically.
 const chatHistory = (() => {
   let database;
 
+  // Only index visible text, never image data, hidden prompts or page snapshots.
+  function searchable(messages) {
+    return messages.map(({ id, content }) => ({ id, content }));
+  }
+
   function open() {
     if (!database) database = new Promise((resolve, reject) => {
-      const request = indexedDB.open('kaguya-chats', 1);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore('summaries', { keyPath: 'id' });
-        request.result.createObjectStore('messages');
+      const request = indexedDB.open('kaguya-chats', 2);
+      request.onupgradeneeded = event => {
+        const db = request.result;
+        if (event.oldVersion === 0) {
+          db.createObjectStore('summaries', { keyPath: 'id' });
+          db.createObjectStore('messages');
+        }
+        db.createObjectStore('quotes', { keyPath: 'id' });
+        const text = db.createObjectStore('text');
+        const scan = request.transaction.objectStore('messages').openCursor();
+        scan.onsuccess = () => {
+          const cursor = scan.result;
+          if (!cursor) return;
+          text.put(searchable(cursor.value), cursor.key);
+          cursor.continue();
+        };
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          database = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => {
         database = null;
         reject(request.error);
@@ -18,12 +42,12 @@ const chatHistory = (() => {
     return database;
   }
 
-  async function run(mode, operation) {
+  async function run(mode, operation, stores = ['summaries', 'messages', 'text']) {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['summaries', 'messages'], mode);
+      const tx = db.transaction(stores, mode);
       tx.onabort = () => reject(tx.error || new Error('Conversation changed in another window.'));
-      const result = operation(tx.objectStore('summaries'), tx.objectStore('messages'));
+      const result = operation(...stores.map(name => tx.objectStore(name)));
       tx.oncomplete = () => resolve(result?.result);
     });
   }
@@ -39,7 +63,7 @@ const chatHistory = (() => {
       preview: messages.length > 1 ? messages.at(-1).content.slice(0, 180) : '',
       lastId: messages.at(-1).id
     };
-    return run('readwrite', (summaries, transcripts) => {
+    return run('readwrite', (summaries, transcripts, text) => {
       const existing = summaries.get(chat.id);
       existing.onsuccess = () => {
         // Don't overwrite a newer branch or resurrect a deleted conversation.
@@ -47,18 +71,61 @@ const chatHistory = (() => {
           summaries.transaction.abort();
           return;
         }
+        if (existing.result?.renamed) {
+          summary.title = existing.result.title;
+          summary.renamed = true;
+        }
+        summary.pinned = Boolean(existing.result?.pinned);
         summaries.put(summary);
+        text.put(searchable(messages), chat.id);
         transcripts.put(messages, chat.id);
       };
     }).then(() => { chat.savedId = summary.lastId; });
   }
 
+  async function search(query, isCurrent) {
+    const matches = new Map();
+    await run('readonly', text => {
+      const scan = text.openCursor();
+      scan.onsuccess = () => {
+        const cursor = scan.result;
+        if (!cursor || !isCurrent()) return;
+        for (const message of cursor.value) {
+          const index = message.content.toLowerCase().indexOf(query);
+          if (index < 0) continue;
+          const start = Math.max(0, index - 24);
+          matches.set(cursor.key, {
+            id: message.id, snippet: (start ? '…' : '') + message.content.slice(start, index + 120)
+          });
+          break;
+        }
+        cursor.continue();
+      };
+    }, ['text']);
+    return matches;
+  }
+
+  function update(store, id, changes) {
+    return run('readwrite', records => {
+      const existing = records.get(id);
+      existing.onsuccess = () => {
+        if (existing.result) records.put({ ...existing.result, ...changes });
+        else records.transaction.abort();
+      };
+    }, [store]);
+  }
+
   return {
-    save,
-    list: () => run('readonly', summaries => summaries.getAll()),
-    load: id => run('readonly', (_, transcripts) => transcripts.get(id)),
-    remove: id => run('readwrite', (summaries, transcripts) => {
-      for (const store of [summaries, transcripts]) {
+    save, search,
+    updateChat: (id, changes) => update('summaries', id, changes),
+    addQuote: quote => run('readwrite', quotes => quotes.add(quote), ['quotes']),
+    listQuotes: () => run('readonly', quotes => quotes.getAll(), ['quotes']),
+    updateQuote: (id, changes) => update('quotes', id, changes),
+    removeQuote: id => run('readwrite', quotes => quotes.delete(id), ['quotes']),
+    list: () => run('readonly', summaries => summaries.getAll(), ['summaries']),
+    load: id => run('readonly', transcripts => transcripts.get(id), ['messages']),
+    remove: id => run('readwrite', (...stores) => {
+      for (const store of stores) {
         if (id === undefined) store.clear();
         else store.delete(id);
       }

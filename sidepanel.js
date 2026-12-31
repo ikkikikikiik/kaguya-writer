@@ -172,8 +172,7 @@ function setupEventListeners() {
     const loading = suggestion.dataset.action === 'summary' ? 'Summarizing…' : 'Thinking…';
     return sendPagePrompt(suggestion.textContent, loading);
   });
-  historySearch.addEventListener('input', renderHistory);
-  clearHistory.addEventListener('click', () => deleteHistory());
+  library.setup();
   elements.newChat.addEventListener('click', startNewChat);
   
   // Auto-scroll behavior
@@ -286,117 +285,13 @@ function autoResizeTextarea() {
 
 // Tab switching
 function switchTab(tabId) {
-  openRevision++;
-  if (tabId === 'history') {
-    historySearch.value = '';
-    showHistory();
-  }
+  library.switchView(tabId);
   elements.tabBtns.forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabId);
   });
   elements.tabContents.forEach(content => {
     content.classList.toggle('active', content.id === tabId);
   });
-}
-
-// ==================== CONVERSATION HISTORY ====================
-
-const historyView = document.getElementById('history');
-const historyList = document.getElementById('historyList');
-const historyStatus = document.getElementById('historyStatus');
-const historySearch = document.getElementById('historySearch');
-const clearHistory = document.getElementById('clearHistory');
-let savedChats = [];
-let historyRevision = 0;
-let openRevision = 0;
-
-function saveConversation() {
-  if (privateWindow) return;
-  const chat = conversation;
-  chatHistory.save(chat).then(() => {
-    if (historyView.classList.contains('active')) showHistory();
-  }).catch(error => {
-    const warning = error.name === 'QuotaExceededError'
-      ? 'Storage full. Delete older chats to save this conversation.'
-      : 'Could not save this chat. Check storage or reopen the latest version from History.';
-    if (conversation === chat) showChatStatus(warning, 'error');
-    if (historyView.classList.contains('active')) historyStatus.textContent = warning;
-  });
-}
-
-async function showHistory() {
-  const revision = ++historyRevision;
-  if (privateWindow) {
-    historyStatus.textContent = 'History is disabled in incognito windows.';
-    historySearch.disabled = true;
-    return;
-  }
-  try {
-    const chats = await chatHistory.list();
-    if (revision !== historyRevision) return;
-    savedChats = chats.sort((a, b) => b.updatedAt - a.updatedAt);
-    renderHistory();
-  } catch {
-    historyStatus.textContent = 'Could not load conversation history.';
-  }
-}
-
-function renderHistory() {
-  const query = historySearch.value.trim().toLowerCase();
-  historyList.replaceChildren();
-  clearHistory.hidden = !savedChats.length;
-  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  for (const chat of savedChats) {
-    if (!chat.title.toLowerCase().includes(query) && !chat.preview.toLowerCase().includes(query)) continue;
-    const row = document.getElementById('historyRow').content.cloneNode(true);
-    const open = row.querySelector('.history-open');
-    if (chat.id === conversation.id) open.setAttribute('aria-current', 'true');
-    open.querySelector('span').textContent = chat.title;
-    open.querySelector('small').textContent = chat.preview;
-    open.querySelector('time').textContent = date.format(chat.updatedAt);
-    open.onclick = () => openConversation(chat.id);
-    const remove = row.querySelector('.history-delete');
-    remove.setAttribute('aria-label', 'Delete ' + chat.title);
-    remove.onclick = () => deleteHistory(chat);
-    historyList.append(row);
-  }
-  historyStatus.textContent = !savedChats.length ? 'Your conversations will appear here after you send a message.'
-    : !historyList.childElementCount ? 'No matching conversations.' : '';
-}
-
-async function openConversation(id) {
-  const revision = ++openRevision;
-  if (conversation.id === id && conversation.isStreaming) return switchTab('chat');
-  try {
-    const messages = await chatHistory.load(id);
-    if (revision !== openRevision || !historyView.classList.contains('active')) return;
-    if (!messages?.length) return showHistory();
-    if (conversation.id === id && messages.at(-1).id === conversation.messages.at(-1)?.id) {
-      return switchTab('chat');
-    }
-    if ((elements.chatInput.value.trim() || currentAttachments.some(item => !item.automatic)) &&
-        !confirm('Discard the unsent draft and open this conversation?')) return;
-    abortActiveStream();
-    switchTab('chat');
-    resetChat({ id, messages, savedId: messages.at(-1).id, isStreaming: false });
-  } catch {
-    historyStatus.textContent = 'Could not open this conversation.';
-  }
-}
-
-async function deleteHistory(chat) {
-  if (!confirm(chat ? `Delete “${chat.title}” and its attachments?` : 'Delete all conversations and their attachments? This cannot be undone.')) return;
-  openRevision++;
-  const current = conversation;
-  const deletingCurrent = !chat || current.id === chat.id;
-  if (deletingCurrent) abortActiveStream();
-  try {
-    await chatHistory.remove(chat?.id);
-    if (deletingCurrent && current === conversation && current.messages.length) startNewChat();
-    await showHistory();
-  } catch {
-    historyStatus.textContent = 'Could not delete history. Please try again.';
-  }
 }
 
 // ==================== CHAT FUNCTIONS ====================
@@ -430,17 +325,18 @@ function updateChatPlaceholder() {
 
 // Add a message to the chat
 let messageIdCounter = 0;
-function addMessage(role, content, isStreaming = false, attachment = null, apiContent) {
+function addMessage(role, content, isStreaming = false, attachment = null, apiContent, scrollTemplate) {
   const message = {
     id: `${Date.now()}-${++messageIdCounter}`,
     role,
     content,
     apiContent,
+    scrollTemplate,
     isStreaming,
     attachment
   };
   conversation.messages.push(message);
-  if (!isStreaming) saveConversation();
+  if (!isStreaming) library.saveConversation();
   renderMessage(message);
   scrollToBottom();
   updateChatPlaceholder();
@@ -467,7 +363,7 @@ function completeMessage(message) {
   const previous = elements.chatMessages.querySelector(`[data-message-id="${message.id}"]`);
   if (message.content) {
     renderMessage(message, previous);
-    saveConversation();
+    library.saveConversation();
   } else {
     previous?.remove();
     conversation.messages = conversation.messages.filter(item => item !== message);
@@ -517,7 +413,7 @@ function renderMessage(message, previous = null) {
   if (message.attachment && (!Array.isArray(message.attachment) || message.attachment.length)) {
     const attachments = Array.isArray(message.attachment) ? message.attachment : [message.attachment];
     const icons = attachments.map(a => {
-      const icon = a.type === 'image' ? '🖼️' : a.type === 'pdf' ? '📄' : a.type === 'page' ? '🌐' : '📎';
+      const icon = a.type === 'image' ? '🖼️' : a.type === 'pdf' ? '📄' : a.type === 'page' ? '🌐' : a.type === 'quote' ? '❝' : '📎';
       return `<span class="attachment-name" title="${escapeHtml(a.name)}">${icon} ${escapeHtml(a.name)}</span>`;
     }).join('');
     attachmentHtml = `
@@ -546,6 +442,23 @@ function renderMessage(message, previous = null) {
     </div>
   `;
   
+  if (message.role === 'user' && message.content) {
+    const save = document.createElement('button');
+    save.className = 'save-scroll-btn';
+    save.title = 'Save as scroll';
+    save.setAttribute('aria-label', save.title);
+    save.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3h14v18l-7-4-7 4zM9 9h6m-3-3v6"/></svg>';
+    save.onclick = () => {
+      switchTab('shoin');
+      showShoinView('crafting');
+      elements.scrollMode.value = 'create';
+      const prompt = message.scrollTemplate || message.content;
+      elements.scrollPrompt.value = prompt.includes('{{text}}') ? prompt : prompt + '\n\n{{text}}';
+      elements.scrollName.focus();
+    };
+    msgEl.querySelector('.message-actions').prepend(save);
+  }
+
   // Add copy handler
   const copyBtn = msgEl.querySelector('.message-copy-btn');
   if (copyBtn) {
@@ -757,7 +670,7 @@ async function handleIncomingAction(action, text, isPageContent = false, display
   const preview = text ? `"${text.slice(0, 120)}${text.length > 120 ? '...' : ''}"` : '';
   const display = preview ? `${label}: ${preview}` : label;
   const apiContent = applyPromptTemplate(action.prompt_template, text, true, variables);
-  const userMessage = addMessage('user', display, false, null, apiContent);
+  const userMessage = addMessage('user', display, false, null, apiContent, action.prompt_template);
   if (!isProfileConfigured(profile)) {
     showChatStatus(profileSetupMessage, 'error');
     return;
@@ -1680,7 +1593,7 @@ function showAttachmentPreview() {
   const list = elements.attachmentsList;
   list.innerHTML = '';
   for (const [index, attachment] of currentAttachments.entries()) {
-    const icon = { image: '🖼️', pdf: '📄', page: '🌐' }[attachment.type];
+    const icon = { image: '🖼️', pdf: '📄', page: '🌐', quote: '❝' }[attachment.type];
     const label = attachment.loading ? `${attachment.name} (loading…)` : attachment.name;
     const item = document.createElement('div');
     item.className = `attachment-item${attachment.loading ? ' loading' : ''}`;
@@ -1949,10 +1862,6 @@ async function startScrollRun(message) {
   const pickerGroup = document.getElementById('pickerGroup');
   picker.replaceChildren(...actions.map(a => new Option(
     (a.mode === 'rewrite' ? 'Rewrite · ' : 'Create · ') + a.label, a.id)));
-  const labels = {
-    title: 'Page title', url: 'Page URL', language: 'Target language',
-    ask: 'Additional instructions', clipboard: 'Paste clipboard text to include'
-  };
   let action, profile, result;
 
   function configure() {
@@ -1972,13 +1881,20 @@ async function startScrollRun(message) {
       const group = document.createElement('div');
       group.className = 'form-group';
       const label = document.createElement('label');
-      label.textContent = labels[name];
-      const input = document.createElement(name === 'clipboard' ? 'textarea' : 'input');
-      input.id = label.htmlFor = 'variable-' + name;
+      label.textContent = name;
+      const lengthChoice = action.id === 'length-shorter' && name === 'Length';
+      const input = document.createElement(lengthChoice ? 'select' : 'textarea');
+      if (lengthChoice) {
+        input.add(new Option('Choose a length…', ''));
+        input.add(new Option('Shorter', 'shorter'));
+        input.add(new Option('Longer', 'longer'));
+      } else {
+        input.rows = 2;
+      }
+      input.id = label.htmlFor = 'variable-' + runFields.childElementCount;
       input.name = name;
       input.required = true;
       input.autocomplete = 'off';
-      if (name === 'url' || name === 'title') input.value = message[name] || '';
       group.append(label, input);
       runFields.append(group);
     }
@@ -2064,6 +1980,7 @@ async function startScrollRun(message) {
   const immediate = message.action && !runFields.childElementCount && !submitRun.disabled;
   if (!immediate || action.mode === 'rewrite') runner.showModal();
   if (immediate) await execute();
+  else if (message.action) runFields.querySelector('textarea, select')?.focus();
 }
 
 const panelMessageTypes = new Set(['RUN_SCROLL', 'ACTION_CREATE', 'SHOW_CUSTOM_INSTRUCTION', 'STREAM_ERROR']);
@@ -2098,6 +2015,7 @@ async function acceptPanelMessage(message) {
 
 function setupMessageListener() {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.type === 'QUOTES_CHANGED') library.refreshQuotes();
     if (!panelMessageTypes.has(message.type) || message.windowId !== panelWindowId) return;
     acceptPanelMessage(message).then(sendResponse).catch(error => {
       showChatStatus(error.message, 'error');
