@@ -48,7 +48,7 @@ Select the clock beside **New chat** and choose **Chats**. Search titles and vis
 
 ### Appearance
 
-Open **Settings → Appearance** and choose a preset or click the color swatch to preview a custom tint with RGB sliders or a hex code. Choose **Apply** to save or press Escape to cancel. The glass background, buttons, chat bubbles and right-click notifications follow your choice. **Reset** restores the original blue and violet theme. The color is saved locally and included in backups. Restoring a backup keeps any color preference already set on this device.
+Open **Settings → Appearance** and choose a gradient preset or click either swatch to edit the left and right colors independently. Preview the blend with RGB sliders or a hex code. For a single tint, set both sides to the same color. Choose **Apply** to save or press Escape to cancel. The glass background, buttons, chat bubbles and right-click notifications follow your choice. **Reset** restores the original blue and violet theme. Both colors are saved locally and included in backups. Restoring a backup keeps any color preference already set on this device.
 
 ### Local backup and restore
 
@@ -91,7 +91,7 @@ Switching tabs keeps the current snapshot. Use **New chat** to start with the ne
 
 1. Select the paperclip → **Attach tabs…**. Search accessible webpages in the current window, check the ones you want and select **Attach**. Tabs marked **Sleeping** wake when selected for attachment. Discarded pages reload in the background. Frozen tabs may briefly become active while Kaguya reads them. Remove any unwanted sources from the composer, including the automatically attached page.
 2. Add text-based PDFs or saved quotes if needed. In a new chat with two or more text sources, choose **Compare** or **Summarize**. Both actions leave your draft and images in the composer. You can also type a specific question, such as “Which plans include a cancellation fee?”
-3. Select a numbered citation to inspect the passages sent with that answer. PDF excerpts show page numbers. Web links try to highlight the passage on the live page, which may have changed. **Sources sent** lists the supplied material even when the model omits citations. A citation identifies a source but does not verify the claim.
+3. For one source, select the title below the answer to inspect the passages. For multiple sources, select a numbered citation. PDF excerpts show page numbers. Web links try to highlight the passage on the live page, which may have changed. **Sources sent** lists the supplied material even when the model omits citations. A citation identifies a source but does not verify the claim.
 4. Ask follow-up questions to select different passages from the same snapshots. Reopening a chat preserves earlier answers and their original excerpts. Markdown exports include source titles, URLs and PDF page numbers.
 
 Kaguya matches keywords locally and samples passages across longer documents. It can miss information, especially in scanned PDFs without extractable text. Web snapshots contain up to 250,000 characters. Chat requests include up to 6,000 characters of excerpts per source, sharing an 18,000-character budget across sources in the conversation. Titles, URLs, page labels, chat messages and images are separate from that budget. No search service, embedding API or additional API key is required.

@@ -611,7 +611,7 @@ function abortActiveStream() {
 async function sendChatMessage(profile, turns, loadingMessage) {
   const prepared = research.prepare(turns);
   const messages = buildChatAPIMessages(prepared.turns);
-  if (prepared.sources.length) messages.unshift({ role: 'system', content: research.instructions });
+  if (prepared.sources.length) messages.unshift({ role: 'system', content: research.instructions(prepared.sources.length) });
   const controller = new AbortController();
   activeStreamController = controller;
   setStreaming(true);

@@ -256,17 +256,21 @@
 
       <details class="card">
         <summary>Appearance</summary>
-        <div class="theme-row">
-          <label for="themeColor">Theme color</label>
-          <output id="themeValue" for="themeColor">Default</output>
-          <button id="themeColor" aria-haspopup="dialog" aria-label="Choose a custom color" title="Choose a custom color"></button>
+        <div class="theme-row theme-pair">
+          <button id="themeColor" aria-haspopup="dialog" aria-label="Choose left color">
+            <span id="themeValue"></span>
+          </button>
+          <div class="theme-blend"></div>
+          <button id="themeColorEnd" aria-haspopup="dialog" aria-label="Choose right color">
+            <span id="themeEndValue"></span>
+          </button>
         </div>
         <div class="theme-row" role="group" aria-label="Color presets">
-          <button data-tint="#739fff" aria-label="Sky" title="Sky"></button>
-          <button data-tint="#ad7aff" aria-label="Violet" title="Violet"></button>
-          <button data-tint="#f16d9d" aria-label="Rose" title="Rose"></button>
-          <button data-tint="#ff994d" aria-label="Amber" title="Amber"></button>
-          <button data-tint="#37cfa1" aria-label="Mint" title="Mint"></button>
+          <button data-tint="#739fff" data-end="#42d6df" aria-label="Sky" title="Sky"></button>
+          <button data-tint="#ad7aff" data-end="#f16d9d" aria-label="Violet" title="Violet"></button>
+          <button data-tint="#f16d9d" data-end="#ff994d" aria-label="Rose" title="Rose"></button>
+          <button data-tint="#ff994d" data-end="#f26053" aria-label="Amber" title="Amber"></button>
+          <button data-tint="#37cfa1" data-end="#539aff" aria-label="Mint" title="Mint"></button>
           <button id="resetTheme" class="btn btn-text">Reset</button>
         </div>
         <div id="themeStatus" class="status error" role="status"></div>
@@ -503,6 +507,7 @@ Use {{text}} as a placeholder for the selected text."></textarea>
   <dialog id="colorDialog" aria-labelledby="colorTitle">
     <form method="dialog">
       <h3 id="colorTitle">Theme color</h3>
+      <div class="theme-blend"></div>
       <div class="theme-row">
         <span id="colorPreview"></span>
         <input id="colorHex" aria-label="Hex color" pattern="#?[0-9a-fA-F]{6}" required maxlength="7" autocomplete="off" spellcheck="false">

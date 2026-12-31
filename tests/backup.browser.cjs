@@ -46,6 +46,7 @@ async function testBackup() {
       assert.match(await panel.textContent('#backupStatus'), new RegExp(expected));
     }
     const clean = await download();
+    assert.equal(clean.themeColorEnd, '#539aff');
     assert.equal(clean.themeColor, '#37cfa1');
     assert.equal(JSON.stringify(clean).includes('SYNTHETIC'), false);
     assert.equal('apiKey' in clean.profiles[0], false);
@@ -57,7 +58,7 @@ async function testBackup() {
     const profiles = () => panel.evaluate(async () => (await chrome.storage.local.get('profiles')).profiles);
     assert.deepEqual(await profiles(), full.profiles);
     await panel.evaluate(async () => {
-      await chrome.storage.local.remove('themeColor');
+      await chrome.storage.local.remove(['themeColor', 'themeColorEnd']);
       await chatHistory.remove();
       await chatHistory.removeQuote('quote');
       await chrome.storage.local.set({ profiles: [DEFAULT_PROFILE], actions: cloneDefaultActions() });
@@ -66,6 +67,7 @@ async function testBackup() {
     assert.equal((await profiles())[0].apiKey, '');
     await restore(clean);
     assert.equal((await profiles())[0].apiKey, '');
+    await panel.waitForFunction(() => document.querySelector('#themeEndValue').textContent === '#539AFF');
     assert.equal(await panel.textContent('#themeValue'), '#37CFA1');
     assert.deepEqual(await panel.evaluate(() => chatHistory.snapshot()), { chats: clean.chats, quotes: clean.quotes });
     assert.ok(await panel.evaluate(async () => (await chatHistory.search('find', () => true)).has('chat')));

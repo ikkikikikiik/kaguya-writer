@@ -303,7 +303,7 @@
         animation: appear 160ms ease-out;
       }
       .bubble.themed {
-        background: linear-gradient(115deg, color-mix(in srgb, var(--tint) 22%, transparent), transparent),
+        background: linear-gradient(115deg, color-mix(in srgb, var(--tint) 22%, transparent), color-mix(in srgb, var(--tint-end) 22%, transparent)),
           color-mix(in srgb, var(--tint) 10%, #090a0e);
       }
       .themed .icon { color: color-mix(in srgb, var(--tint) 30%, white); }
@@ -349,9 +349,10 @@
     root.adoptedStyleSheets = [sheet];
     const bubble = document.createElement('div');
     bubble.className = 'bubble ' + type;
-    chrome.storage.local.get('themeColor').then(({ themeColor }) => {
+    chrome.storage.local.get(['themeColor', 'themeColorEnd']).then(({ themeColor, themeColorEnd }) => {
       if (/^#[0-9a-f]{6}$/i.test(themeColor)) {
         bubble.style.setProperty('--tint', themeColor);
+        bubble.style.setProperty('--tint-end', /^#[0-9a-f]{6}$/i.test(themeColorEnd) ? themeColorEnd : themeColor);
         bubble.classList.add('themed');
       }
     }).catch(() => {}); // Keep the default palette if storage is unavailable.

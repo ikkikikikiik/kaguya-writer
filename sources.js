@@ -226,10 +226,27 @@ const sourcesUI = (() => {
       return link;
     }
     const content = container.querySelector('.message-content');
+    if (!content) return;
     const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) {
       if (!walker.currentNode.parentElement.closest('a, pre, code')) nodes.push(walker.currentNode);
+    }
+    if (sources.length === 1) {
+      // Clean up older answers and providers that still repeat the marker.
+      // Only edit displayed prose, leaving stored Markdown, links and code intact.
+      for (const node of nodes) {
+        node.data = node.data
+          .replace(/^Source \[1\]/, 'The source')
+          .replace(/\b(according to|from|in|see|by) \[1\]/gi, '$1 the source')
+          .replace(/[ \t]+\[1\](?=\s|[.,;:!?)]|$)/g, '')
+          .replace(/^\[1\][ \t]*/, '');
+      }
+      const link = button(1, true);
+      link.textContent = sources[0].name;
+      link.classList.add('single-source');
+      content.after(link);
+      return;
     }
     const used = new Set();
     for (const node of nodes) {

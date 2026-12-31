@@ -1,41 +1,53 @@
 // The original two-tone palette remains the fallback when no tint is selected.
 (() => {
   const root = document.documentElement;
-  const picker = document.getElementById('themeColor');
+  const pickers = [document.getElementById('themeColor'), document.getElementById('themeColorEnd')];
   const presets = document.querySelectorAll('[data-tint]');
   const status = document.getElementById('themeStatus');
-  const value = document.getElementById('themeValue');
+  const defaults = ['#598fca', '#9574ed'];
+  const valid = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
+  let saved = [];
+  let editing = 0;
 
-  function apply(color) {
-    const tint = /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : '';
-    root.style.setProperty('--tint', tint);
-    root.toggleAttribute('data-themed', Boolean(tint));
-    picker.value = tint || '#739fff';
-    value.textContent = tint ? tint.toUpperCase() : 'Default';
-    for (const button of presets) button.setAttribute('aria-pressed', button.dataset.tint === tint);
+  function apply(colors) {
+    root.toggleAttribute('data-themed', colors.length > 0);
+    const [left, right] = colors.length ? colors : defaults;
+    root.style.setProperty('--tint', left);
+    root.style.setProperty('--tint-end', right);
+    for (const [index, color] of [left, right].entries()) {
+      pickers[index].value = color;
+      pickers[index].firstElementChild.textContent = color.toUpperCase();
+    }
+    for (const button of presets) {
+      button.setAttribute('aria-pressed', button.dataset.tint === left && button.dataset.end === right);
+    }
   }
 
-  async function save(color) {
-    apply(color);
+  async function save(colors) {
+    apply(colors);
     status.textContent = '';
     try {
-      await chrome.storage.local.set({ themeColor: color });
+      await chrome.storage.local.set({ themeColor: colors[0] || '', themeColorEnd: colors[1] || '' });
+      saved = colors;
     } catch {
-      status.textContent = 'Could not save this color. Try again.';
+      apply(saved);
+      status.textContent = 'Could not save these colors. Try again.';
     }
   }
 
   for (const button of presets) {
-    button.style.setProperty('--swatch', button.dataset.tint);
-    button.onclick = () => save(button.dataset.tint);
+    const { tint, end } = button.dataset;
+    button.style.setProperty('--swatch', 'linear-gradient(120deg, ' + tint + ' 15%, ' + end + ' 85%)');
+    button.onclick = () => save([tint, end]);
   }
   const dialog = document.getElementById('colorDialog');
   const hex = document.getElementById('colorHex');
   const sliders = [...dialog.querySelectorAll('input[type=range]')];
   const sample = document.getElementById('sampleColor');
-  let previous;
+
 
   function updateControls(color, editingHex = false) {
+    dialog.style.setProperty('--selected', color);
     const rgb = color.slice(1).match(/../g).map(pair => parseInt(pair, 16));
     sliders.forEach((slider, index) => {
       slider.value = rgb[index];
@@ -48,15 +60,18 @@
 
   function preview(color, editingHex = false) {
     updateControls(color, editingHex);
-    apply(color);
+    apply(pickers.map((button, index) => index === editing ? color.toLowerCase() : button.value));
   }
 
-  picker.onclick = () => {
-    previous = root.style.getPropertyValue('--tint');
-    updateControls(picker.value);
-    dialog.showModal();
-    hex.select();
-  };
+  pickers.forEach((button, index) => {
+    button.onclick = () => {
+      editing = index;
+      document.getElementById('colorTitle').textContent = index ? 'Right color' : 'Left color';
+      updateControls(button.value);
+      dialog.showModal();
+      hex.select();
+    };
+  });
   hex.oninput = () => {
     if (hex.validity.valid) preview('#' + hex.value.replace('#', ''), true);
   };
@@ -74,12 +89,20 @@
       }
     };
   }
-  document.getElementById('cancelColor').onclick = () => { apply(previous); dialog.close(); };
-  dialog.oncancel = () => apply(previous);
-  dialog.querySelector('form').onsubmit = () => save(picker.value);
-  document.getElementById('resetTheme').onclick = () => save('');
+  document.getElementById('cancelColor').onclick = () => { apply(saved); dialog.close(); };
+  dialog.oncancel = () => apply(saved);
+  dialog.querySelector('form').onsubmit = () => save(pickers.map(button => button.value));
+  document.getElementById('resetTheme').onclick = () => save([]);
+
+  async function load() {
+    const { themeColor, themeColorEnd } = await chrome.storage.local.get(['themeColor', 'themeColorEnd']);
+    // Single-color settings from earlier versions use the same tint on both sides.
+    saved = valid(themeColor) ? [themeColor, valid(themeColorEnd) ? themeColorEnd : themeColor] : [];
+    if (!dialog.open) apply(saved);
+  }
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.themeColor) apply(changes.themeColor.newValue);
+    if (area === 'local' && (changes.themeColor || changes.themeColorEnd)) load();
   });
-  chrome.storage.local.get('themeColor').then(({ themeColor }) => apply(themeColor));
+  apply([]);
+  load();
 })();

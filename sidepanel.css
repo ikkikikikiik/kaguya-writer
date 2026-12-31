@@ -31,9 +31,9 @@ button:disabled { cursor: default; }
   height: 100dvh;
   background:
     radial-gradient(ellipse 95% 42% at 4% 0%, var(--glow, #345d817a), transparent),
-    radial-gradient(ellipse 92% 48% at 104% 26%, var(--glow, #5c49a669), transparent),
+    radial-gradient(ellipse 92% 48% at 104% 26%, var(--glow-end, #5c49a669), transparent),
     radial-gradient(ellipse 88% 42% at 0% 98%, var(--glow, #214f767a), transparent),
-    radial-gradient(ellipse 75% 34% at 98% 88%, var(--glow, #58468e70), transparent),
+    radial-gradient(ellipse 75% 34% at 98% 88%, var(--glow-end, #58468e70), transparent),
     var(--bg);
   display: flex;
   flex-direction: column;
@@ -103,10 +103,10 @@ button:disabled { cursor: default; }
   inset: 0;
   z-index: -1;
   background:
-    radial-gradient(ellipse 100% 54% at 10% 7%, transparent 86%, var(--shine, #73d9ff0a) 96%, var(--edge, #a8eaff24) 99.7%, var(--shine, #71c8ff10) 100%, transparent 107%),
-    radial-gradient(ellipse 110% 58% at 94% 114%, transparent 81%, var(--shine, #a794ff1f) 98%, var(--edge, #d3c6ff44) 99.7%, var(--shine, #968aff21) 100%, transparent 112%),
+    radial-gradient(ellipse 100% 54% at 10% 7%, transparent 86%, var(--shine-end, #73d9ff0a) 96%, var(--edge-end, #a8eaff24) 99.7%, var(--shine-end, #71c8ff10) 100%, transparent 107%),
+    radial-gradient(ellipse 110% 58% at 94% 114%, transparent 81%, var(--shine-end, #a794ff1f) 98%, var(--edge-end, #d3c6ff44) 99.7%, var(--shine-end, #968aff21) 100%, transparent 112%),
     radial-gradient(ellipse 90% 30% at 0 57%, var(--glow, #1a80ac40), transparent),
-    radial-gradient(ellipse 65% 30% at 100% 54%, var(--glow, #7050aa44), transparent);
+    radial-gradient(ellipse 65% 30% at 100% 54%, var(--glow-end, #7050aa44), transparent);
 }
 
 .suggestion, .chat-input-wrapper, .attach-menu, .modal-content, .scroll-to-bottom-btn {
@@ -1130,6 +1130,16 @@ button:disabled { cursor: default; }
 #readerPassages a, #readerPassages strong { color: var(--accent); font-size: 13px; }
 .source-link, .chat-input-area #compareSources { color: var(--accent); background: var(--hover); border-radius: 10px; font-size: 12px; padding: 2px 6px; }
 .source-link:hover, .chat-input-area #compareSources:hover { background: #b4dcff35; }
+.single-source {
+  display: block;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 4px 9px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.single-source::before { content: "↗ "; }
 .source-list { margin-top: 8px; max-width: 100%; font-size: 12px; color: var(--muted); }
 .source-list summary { cursor: pointer; }
 .source-list button { display: block; max-width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 6px; }
@@ -1142,29 +1152,55 @@ button:disabled { cursor: default; }
 
 /* Mix separate light and dark tones so even black and white picks stay readable. */
 :root[data-themed] {
-  --bg: color-mix(in srgb, var(--tint) 10%, #090a0e);
-  --surface: color-mix(in srgb, var(--tint) 15%, #191a20);
+  --blend: color-mix(in srgb, var(--tint), var(--tint-end));
+  --bg: color-mix(in srgb, var(--blend) 10%, #090a0e);
+  --surface: color-mix(in srgb, var(--blend) 15%, #191a20);
   --panel: color-mix(in srgb, var(--surface) 96%, transparent);
   --shade: color-mix(in srgb, var(--bg) 42%, transparent);
   --accent: color-mix(in srgb, var(--tint) 30%, white);
-  --muted: color-mix(in srgb, var(--tint) 10%, #ddd);
-  --primary: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--tint) 50%, white));
+  --muted: color-mix(in srgb, var(--blend) 10%, #ddd);
+  --primary: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--tint-end) 50%, white));
   --glow: color-mix(in srgb, var(--tint) 21%, transparent);
-  --bubble: color-mix(in srgb, var(--tint) 16%, transparent);
+  --glow-end: color-mix(in srgb, var(--tint-end) 21%, transparent);
+  --edge-end: color-mix(in srgb, var(--tint-end) 26%, transparent);
+  --shine-end: color-mix(in srgb, var(--tint-end) 7%, transparent);
+  --bubble: color-mix(in srgb, var(--tint-end) 16%, transparent);
   --hover: color-mix(in srgb, var(--accent) 13%, transparent);
   --shine: color-mix(in srgb, var(--accent) 5%, transparent);
   --edge: color-mix(in srgb, var(--accent) 20%, transparent);
-  --glass: linear-gradient(115deg, var(--shine), #ffffff03 48%, var(--shine));
+  --glass: linear-gradient(115deg, var(--shine), #ffffff03 48%, var(--shine-end));
   accent-color: var(--accent);
 }
 
 .theme-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .theme-row + .theme-row { margin-top: 12px; }
-#themeValue { margin-left: auto; color: var(--muted); font-size: 12px; }
-#themeColor, #colorPreview {
+.theme-pair { flex-wrap: nowrap; gap: 6px; }
+.theme-pair button {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font: 12px monospace;
+}
+.theme-pair button::before {
+  content: "";
+  height: 28px;
+  background: var(--tint);
+  border-radius: 8px;
+  box-shadow: var(--rim);
+}
+.theme-pair button:hover { color: var(--text); }
+#themeColorEnd::before { background: var(--tint-end); }
+.theme-blend {
+  flex: 1;
+  height: 10px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--tint), var(--tint-end));
+}
+.theme-pair .theme-blend { margin-bottom: 19px; }
+#colorPreview {
   width: 32px;
   height: 26px;
-  background: var(--tint, #739fff);
+  background: var(--selected);
   border: 1px solid var(--border);
   border-radius: 7px;
   box-shadow: var(--rim);
@@ -1215,7 +1251,7 @@ button:disabled { cursor: default; }
   width: 18px;
   height: 18px;
   border: 2px solid white;
-  background: var(--tint, #739fff);
+  background: var(--selected);
   border-radius: 50%;
   box-shadow: 0 1px 5px #0009;
 }

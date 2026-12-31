@@ -27,7 +27,8 @@ async function testResearch() {
       requests.push(route.request().postDataJSON());
       const content = requests.length === 1
         ? 'River [1] and garden [2] differ. See the report [3]. Unknown [91]. Code `[2]`.'
-        : 'The permit expires in July [1].';
+        : requests.length === 2 ? 'The permit expires in July [1].'
+        : 'Source [1] reports a decline [1]. It mentions soil [1] and yield [1]. Code `[1]`.';
       const chunk = JSON.stringify({ choices: [{ delta: { content } }] });
       return route.fulfill({ contentType: 'text/event-stream', body: 'data: ' + chunk + '\n\ndata: [DONE]\n\n' });
     });
@@ -132,6 +133,21 @@ async function testResearch() {
       }
     });
     assert.deepEqual(focusChanges, { changes: [2, 1, 2], active: 3 });
+    await panel.click('#sourceReader button');
+    await panel.evaluate(async () => {
+      resetChat({ id: crypto.randomUUID(), messages: [], isStreaming: false });
+      addMessage('user', 'Why?', false, [{
+        type: 'page', name: 'Crop study', data: { content: 'Soil and yield findings', url: 'https://example.org/crops' }
+      }]);
+      await sendChatMessage(getActiveProfile(), conversation.messages, 'Reading');
+    });
+    assert.match(requests[2].messages[0].content, /Omit inline citation/);
+    assert.match(requests[0].messages[0].content, /exact number/);
+    assert.equal(await panel.locator('.assistant .message-content').innerText(),
+      'The source reports a decline. It mentions soil and yield. Code [1].');
+    assert.equal(await panel.locator('.source-link').count(), 1);
+    await panel.getByText('Crop study', { exact: true }).and(panel.locator('.single-source')).click();
+    await panel.getByText('Soil and yield findings', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

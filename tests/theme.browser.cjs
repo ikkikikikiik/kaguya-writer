@@ -37,6 +37,13 @@ async function testTheme() {
     await panel.fill('#colorHex', '#ef2345');
     await panel.click('#colorDialog button[type=submit]');
     await panel.waitForFunction(async () => (await chrome.storage.local.get('themeColor')).themeColor === '#ef2345');
+    const first = await background();
+    await panel.click('#themeColorEnd');
+    await panel.fill('#colorHex', '24beef');
+    assert.equal(await panel.textContent('#themeValue'), '#EF2345');
+    assert.notEqual(await background(), first);
+    await panel.click('#colorDialog button[type=submit]');
+    await panel.waitForFunction(async () => (await chrome.storage.local.get('themeColorEnd')).themeColorEnd === '#24beef');
     const custom = await background();
     assert.notEqual(custom, initial);
     await panel.reload();
@@ -44,6 +51,13 @@ async function testTheme() {
     assert.equal(await background(), custom);
     await panel.click('[data-tab=settings]');
     await panel.getByText('Appearance', { exact: true }).click();
+    assert.equal(await panel.textContent('#themeEndValue'), '#24BEEF');
+    await panel.click('#themeColorEnd');
+    await panel.fill('#colorHex', '#aaaaaa');
+    await panel.keyboard.press('Escape');
+    assert.equal(await background(), custom);
+    await panel.evaluate(() => chrome.storage.local.remove('themeColorEnd'));
+    await panel.waitForFunction(() => document.querySelector('#themeEndValue').textContent === '#EF2345');
     await panel.click('#resetTheme');
     assert.equal(await background(), initial);
     await panel.waitForFunction(async () => (await chrome.storage.local.get('themeColor')).themeColor === '');
