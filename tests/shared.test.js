@@ -20,7 +20,7 @@ const {
   parseMenuItemId,
   migrateLegacyStorage,
   cloneDefaultActions,
-  backfillDefaultActionMetadata,
+  migrateStoredActions,
   escapeHtml,
   isSafeUrl,
   createSafeMarkdownParser
@@ -271,6 +271,33 @@ test('legacy settings migrate when profiles are missing or empty and existing pr
   assert.equal(migrateLegacyStorage(configured), configured);
 });
 
+test('Shoin has three default scrolls for each mode', () => {
+  const labels = mode => DEFAULT_ACTIONS.filter(action => action.mode === mode).map(action => action.label);
+  assert.deepEqual(labels('create'), ['Summarize', 'Explain', 'Extract action items']);
+  assert.deepEqual(labels('rewrite'), ['Improve', 'Professional', 'Make shorter']);
+  assert.ok(DEFAULT_ACTIONS.every(action => action.prompt_template.includes('{{text}}')));
+});
+
+test('Shoin replaces untouched retired defaults once and preserves edits and custom scrolls', () => {
+  const retired = {
+    id: 'tagline', label: 'Tagline', mode: 'create', tags: ['create', 'marketing'],
+    prompt_template: 'Generate a catchy tagline based on the following text.\n\n{{text}}'
+  };
+  const edited = {
+    id: 'tone-funny', label: 'Funny', mode: 'rewrite', tags: ['my-tag'],
+    prompt_template: 'Rewrite the following text to be humorous and entertaining.\n\n{{text}}'
+  };
+  const custom = { ...retired, id: 'scroll-123' };
+  const kept = cloneDefaultActions().filter(action => action.id !== 'action-items');
+  kept[0].hidden = true;
+  const { actions, changed } = migrateStoredActions([...kept, retired, edited, custom]);
+  assert.equal(changed, true);
+  assert.deepEqual(actions.slice(0, -1), [...kept, edited, custom]);
+  assert.equal(actions.at(-1).id, 'action-items');
+  assert.deepEqual(migrateStoredActions(actions), { actions, changed: false });
+  assert.deepEqual(migrateStoredActions([custom]), { actions: [custom], changed: false });
+});
+
 test('default actions clone independently and backfill only undefined metadata', () => {
   const defaults = cloneDefaultActions();
   assert.deepEqual(defaults, DEFAULT_ACTIONS);
@@ -282,17 +309,17 @@ test('default actions clone independently and backfill only undefined metadata',
 
   const action = { id: 'summarize', label: 'Modified', hidden: true };
   const edited = { id: 'explain', tags: [], createdAt: 0 };
-  const withExplicitNulls = { id: 'paraphrase', tags: null, createdAt: null };
+  const withExplicitNulls = { id: 'improve', tags: null, createdAt: null };
   const custom = { id: 'scroll-123', label: 'Custom' };
-  const { actions, changed } = backfillDefaultActionMetadata([action, edited, withExplicitNulls, custom]);
+  const { actions, changed } = migrateStoredActions([action, edited, withExplicitNulls, custom]);
   assert.equal(changed, true);
   assert.deepEqual(actions[0], { ...action, tags: DEFAULT_ACTIONS[0].tags, createdAt: DEFAULT_ACTIONS[0].createdAt });
   assert.notEqual(actions[0].tags, DEFAULT_ACTIONS[0].tags);
   assert.equal(action.tags, undefined);
   assert.deepEqual(actions.slice(1), [edited, withExplicitNulls, custom]);
-  assert.deepEqual(backfillDefaultActionMetadata(actions), { actions, changed: false });
+  assert.deepEqual(migrateStoredActions(actions), { actions, changed: false });
 
-  const halfMissing = backfillDefaultActionMetadata([{ id: 'explain', tags: [] }]).actions[0];
+  const halfMissing = migrateStoredActions([{ id: 'explain', tags: [] }]).actions[0];
   assert.deepEqual(halfMissing, { id: 'explain', tags: [], createdAt: DEFAULT_ACTIONS[1].createdAt });
 });
 

@@ -4,7 +4,7 @@ const {
   DEFAULT_PROFILE,
   DEFAULT_ACTIONS,
   cloneDefaultActions,
-  backfillDefaultActionMetadata,
+  migrateStoredActions,
   migrateLegacyStorage,
   applyPromptTemplate,
   isValidHttpUrl,
@@ -793,7 +793,7 @@ async function deleteCurrentProfile() {
 
 async function loadActions() {
   const { actions } = await chrome.storage.local.get('actions');
-  currentActions = actions == null ? cloneDefaultActions() : backfillDefaultActionMetadata(actions).actions;
+  currentActions = actions == null ? cloneDefaultActions() : migrateStoredActions(actions).actions;
   renderScrollsList();
 }
 

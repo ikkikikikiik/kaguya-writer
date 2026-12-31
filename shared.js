@@ -38,17 +38,17 @@ const KaguyaShared = (() => {
       createdAt: 2000,
       tags: ['quick', 'create']
     },
+    {
+      id: 'action-items',
+      label: 'Extract action items',
+      prompt_template: 'List the action items in the following text as concise bullets. Include owners and deadlines only when explicitly stated. If there are no action items, say so.\n\n{{text}}',
+      mode: 'create',
+      category: 'quick',
+      createdAt: 3000,
+      tags: ['quick', 'create']
+    },
 
     // Rewrite Actions
-    {
-      id: 'paraphrase',
-      label: 'Paraphrase',
-      prompt_template: 'Paraphrase the following text using different words while keeping the same meaning.\n\n{{text}}',
-      mode: 'rewrite',
-      category: 'rewrite',
-      createdAt: 3000,
-      tags: ['rewrite']
-    },
     {
       id: 'improve',
       label: 'Improve',
@@ -57,17 +57,6 @@ const KaguyaShared = (() => {
       category: 'rewrite',
       createdAt: 4000,
       tags: ['rewrite', 'grammar']
-    },
-
-    // Change Tone Submenu
-    {
-      id: 'tone-academic',
-      label: 'Academic',
-      prompt_template: 'Rewrite the following text in an academic tone.\n\n{{text}}',
-      mode: 'rewrite',
-      category: 'tone',
-      createdAt: 5000,
-      tags: ['tone', 'formal']
     },
     {
       id: 'tone-professional',
@@ -79,35 +68,6 @@ const KaguyaShared = (() => {
       tags: ['tone', 'business']
     },
     {
-      id: 'tone-persuasive',
-      label: 'Persuasive',
-      prompt_template: 'Rewrite the following text to be more persuasive and compelling.\n\n{{text}}',
-      mode: 'rewrite',
-      category: 'tone',
-      createdAt: 7000,
-      tags: ['tone', 'marketing']
-    },
-    {
-      id: 'tone-casual',
-      label: 'Casual',
-      prompt_template: 'Rewrite the following text in a casual, conversational tone.\n\n{{text}}',
-      mode: 'rewrite',
-      category: 'tone',
-      createdAt: 8000,
-      tags: ['tone', 'informal']
-    },
-    {
-      id: 'tone-funny',
-      label: 'Funny',
-      prompt_template: 'Rewrite the following text to be humorous and entertaining.\n\n{{text}}',
-      mode: 'rewrite',
-      category: 'tone',
-      createdAt: 9000,
-      tags: ['tone', 'creative']
-    },
-
-    // Change Length Submenu
-    {
       id: 'length-shorter',
       label: 'Make shorter',
       prompt_template: 'Rewrite the following text to be more concise and shorter.\n\n{{text}}',
@@ -115,45 +75,50 @@ const KaguyaShared = (() => {
       category: 'length',
       createdAt: 10000,
       tags: ['length', 'condense']
-    },
-    {
-      id: 'length-longer',
-      label: 'Make longer',
-      prompt_template: 'Expand the following text with more detail and depth.\n\n{{text}}',
-      mode: 'rewrite',
-      category: 'length',
-      createdAt: 11000,
-      tags: ['length', 'expand']
-    },
-
-    // Create Actions
-    {
-      id: 'tagline',
-      label: 'Tagline',
-      prompt_template: 'Generate a catchy tagline based on the following text.\n\n{{text}}',
-      mode: 'create',
-      category: 'create',
-      createdAt: 12000,
-      tags: ['create', 'marketing']
-    },
-    {
-      id: 'social-media',
-      label: 'Social media post',
-      prompt_template: 'Create a social media post based on the following text.\n\n{{text}}',
-      mode: 'create',
-      category: 'create',
-      createdAt: 13000,
-      tags: ['create', 'social']
     }
   ];
+
+  // Match the original editable fields so customized scrolls survive upgrades.
+  const RETIRED_ACTIONS = new Map([
+    ['paraphrase', { label: 'Paraphrase', mode: 'rewrite', tags: ['rewrite'],
+      prompt_template: 'Paraphrase the following text using different words while keeping the same meaning.\n\n{{text}}' }],
+    ['tone-academic', { label: 'Academic', mode: 'rewrite', tags: ['tone', 'formal'],
+      prompt_template: 'Rewrite the following text in an academic tone.\n\n{{text}}' }],
+    ['tone-persuasive', { label: 'Persuasive', mode: 'rewrite', tags: ['tone', 'marketing'],
+      prompt_template: 'Rewrite the following text to be more persuasive and compelling.\n\n{{text}}' }],
+    ['tone-casual', { label: 'Casual', mode: 'rewrite', tags: ['tone', 'informal'],
+      prompt_template: 'Rewrite the following text in a casual, conversational tone.\n\n{{text}}' }],
+    ['tone-funny', { label: 'Funny', mode: 'rewrite', tags: ['tone', 'creative'],
+      prompt_template: 'Rewrite the following text to be humorous and entertaining.\n\n{{text}}' }],
+    ['length-longer', { label: 'Make longer', mode: 'rewrite', tags: ['length', 'expand'],
+      prompt_template: 'Expand the following text with more detail and depth.\n\n{{text}}' }],
+    ['tagline', { label: 'Tagline', mode: 'create', tags: ['create', 'marketing'],
+      prompt_template: 'Generate a catchy tagline based on the following text.\n\n{{text}}' }],
+    ['social-media', { label: 'Social media post', mode: 'create', tags: ['create', 'social'],
+      prompt_template: 'Create a social media post based on the following text.\n\n{{text}}' }],
+  ]);
+
+  function isUnmodifiedRetiredAction(action) {
+    const original = RETIRED_ACTIONS.get(action.id);
+    return original && action.label === original.label && action.mode === original.mode &&
+      action.prompt_template === original.prompt_template &&
+      (action.tags === undefined || JSON.stringify(action.tags) === JSON.stringify(original.tags));
+  }
 
   function cloneDefaultActions() {
     return DEFAULT_ACTIONS.map(action => ({ ...action, tags: [...action.tags] }));
   }
 
-  function backfillDefaultActionMetadata(actions) {
-    let changed = false;
-    const updatedActions = actions.map(action => {
+  function migrateStoredActions(actions) {
+    const retained = actions.filter(action => !isUnmodifiedRetiredAction(action));
+    let changed = retained.length !== actions.length;
+    if (actions.some(action => RETIRED_ACTIONS.has(action.id)) &&
+        !actions.some(action => action.id === 'action-items')) {
+      retained.push(cloneDefaultActions().find(action => action.id === 'action-items'));
+      changed = true;
+    }
+
+    const updatedActions = retained.map(action => {
       const defaults = DEFAULT_ACTIONS.find(item => item.id === action.id);
       if (!defaults || (action.tags !== undefined && action.createdAt !== undefined)) return action;
 
@@ -478,7 +443,7 @@ const KaguyaShared = (() => {
     GLOBAL_INSTRUCTIONS,
     DEFAULT_ACTIONS,
     cloneDefaultActions,
-    backfillDefaultActionMetadata,
+    migrateStoredActions,
     migrateLegacyStorage,
     applyPromptTemplate,
     isValidHttpUrl,

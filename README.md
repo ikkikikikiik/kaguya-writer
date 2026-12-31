@@ -10,9 +10,8 @@ Kaguya Writer is an AI writing assistant for Chrome. Right-click selected text t
 
 ## Features
 
-- **Rewrite** - Paraphrase, improve, change tone (academic, casual, funny, etc.), adjust length
-- **Summarize & Explain** - Get quick summaries or simple explanations
-- **Create** - Generate taglines, social posts from your text
+- **Rewrite** - Improve clarity and grammar, use a professional tone, or make text shorter.
+- **Create** - Summarize, explain, or extract action items from selected text or a page.
 - **Page chat** - Summarize the attached page or request four questions and click one to ask it.
 - **Image attachments** - Drag an image from a webpage into the chat box, paste one, or choose a file.
 - **Multiple Profiles** - Switch between different AI providers

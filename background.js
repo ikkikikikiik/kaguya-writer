@@ -4,7 +4,7 @@ importScripts('shared.js');
 
 const {
   cloneDefaultActions,
-  backfillDefaultActionMetadata,
+  migrateStoredActions,
   migrateLegacyStorage,
   applyPromptTemplate,
   isProfileConfigured,
@@ -55,7 +55,7 @@ async function initializeStorage() {
   if (result.actions == null) {
     updates.actions = cloneDefaultActions();
   } else {
-    const { actions, changed } = backfillDefaultActionMetadata(result.actions);
+    const { actions, changed } = migrateStoredActions(result.actions);
     if (changed) updates.actions = actions;
   }
 
