@@ -7,6 +7,8 @@ const {
   migrateStoredActions,
   migrateLegacyStorage,
   applyPromptTemplate,
+  scrollVariables,
+  rewriteDiff,
   isValidHttpUrl,
   isLocalApiUrl,
   isProfileConfigured,
@@ -124,6 +126,7 @@ async function init() {
   privateWindow ||= currentWindow.incognito;
   setupEventListeners();
   await loadProfiles();
+  setupWritingSettings().catch(error => showStatus(elements.settingsStatus, error.message, 'error'));
   await loadActions();
   renderChat();
 
@@ -742,7 +745,7 @@ async function copyText(text) {
 }
 
 // Handle incoming action from the context menu.
-async function handleIncomingAction(action, text, isPageContent = false, displayLabel, selection) {
+async function handleIncomingAction(action, text, isPageContent = false, displayLabel, selection, variables = {}, profile = getActiveProfile()) {
   switchTab('chat');
   currentAttachments = currentAttachments.filter(item => !item.automatic);
   showAttachmentPreview();
@@ -753,10 +756,8 @@ async function handleIncomingAction(action, text, isPageContent = false, display
   const label = displayLabel ?? (isPageContent ? `${action.label} (page content)` : action.label);
   const preview = text ? `"${text.slice(0, 120)}${text.length > 120 ? '...' : ''}"` : '';
   const display = preview ? `${label}: ${preview}` : label;
-  const apiContent = applyPromptTemplate(action.prompt_template, text);
+  const apiContent = applyPromptTemplate(action.prompt_template, text, true, variables);
   const userMessage = addMessage('user', display, false, null, apiContent);
-
-  const profile = getActiveProfile();
   if (!isProfileConfigured(profile)) {
     showChatStatus(profileSetupMessage, 'error');
     return;
@@ -803,7 +804,18 @@ function getActiveProfile() {
 }
 
 // Render profile selector
+function populateScrollProfiles(select, selected = '') {
+  select.replaceChildren(new Option('Use active profile', ''), ...profiles.map(p => new Option(p.name, p.id)));
+  if (selected && !profiles.some(p => p.id === selected)) select.add(new Option('Unavailable — choose another profile', selected));
+  select.value = selected;
+}
+
 function renderProfileSelect() {
+  if (currentActions.length) renderScrollsList();
+  for (const id of ['scrollProfile', 'editScrollProfile']) {
+    const select = document.getElementById(id);
+    populateScrollProfiles(select, select.value);
+  }
   for (const select of [elements.profileSelect, elements.chatProfile]) {
     select.replaceChildren(...profiles.map(p => new Option(p.name, p.id, false, p.id === activeProfileId)));
   }
@@ -910,7 +922,7 @@ async function deleteCurrentProfile() {
 
 async function loadActions() {
   const { actions } = await chrome.storage.local.get('actions');
-  currentActions = actions == null ? cloneDefaultActions() : migrateStoredActions(actions).actions;
+  currentActions = migrateStoredActions(actions).actions;
   renderScrollsList();
 }
 
@@ -1003,6 +1015,7 @@ function handleEditScroll() {
 function clearCraftingForm() {
   elements.scrollName.value = '';
   elements.scrollMode.value = 'rewrite';
+  document.getElementById('scrollProfile').value = '';
   elements.scrollTags.value = '';
   elements.scrollPrompt.value = '';
   clearFieldError(elements.scrollName);
@@ -1056,6 +1069,7 @@ function renderScrollsList() {
     const avatarColor = getAvatarColor(action.label);
     const firstLetter = escapeHtml((action.label || '?').charAt(0).toUpperCase());
     const isDefault = DEFAULT_ACTIONS.find(d => d.id === action.id);
+    const pinned = action.profileId && profiles.find(profile => profile.id === action.profileId);
     const tagsHtml = action.tags && action.tags.length > 0 
       ? `<div class="scroll-tags">${action.tags.map(tag => `<span class="scroll-tag">${escapeHtml(tag)}</span>`).join('')}</div>`
       : '';
@@ -1075,6 +1089,7 @@ function renderScrollsList() {
         <div class="scroll-info">
           <div class="scroll-name">${escapeHtml(action.label)} ${isDefault ? '<span class="scroll-badge">Default</span>' : ''} ${action.hidden ? '<span class="scroll-badge hidden-badge">Hidden</span>' : ''}</div>
           <div class="scroll-preview">${escapeHtml(action.prompt_template.substring(0, 60))}${action.prompt_template.length > 60 ? '...' : ''}</div>
+          ${action.profileId ? `<div class="scroll-preview">AI · ${escapeHtml(pinned?.name || 'Missing profile')}</div>` : ''}
           ${tagsHtml}
         </div>
         <div class="scroll-actions">
@@ -1196,6 +1211,7 @@ async function craftScroll() {
       label: name,
       mode,
       prompt_template: prompt,
+      profileId: document.getElementById('scrollProfile').value,
       category: 'custom',
       createdAt: now,
       tags
@@ -1218,6 +1234,7 @@ function openEditScroll(id) {
   elements.editScrollId.value = scroll.id;
   elements.editScrollName.value = scroll.label;
   elements.editScrollMode.value = scroll.mode;
+  populateScrollProfiles(document.getElementById('editScrollProfile'), scroll.profileId);
   elements.editScrollTags.value = Array.isArray(scroll.tags) ? scroll.tags.join(', ') : '';
   elements.editScrollPrompt.value = scroll.prompt_template;
   elements.deleteScrollEdit.textContent = DEFAULT_ACTIONS.some(action => action.id === id)
@@ -1265,7 +1282,8 @@ async function saveEditedScroll() {
     ? tagsInput.split(',').map(t => t.trim().toLowerCase()).filter(t => t)
     : [];
   
-  const updatedFields = { label: name, mode, prompt_template: prompt, tags, updatedAt: Date.now() };
+  const profileId = document.getElementById('editScrollProfile').value;
+  const updatedFields = { label: name, mode, profileId, prompt_template: prompt, tags, updatedAt: Date.now() };
   try {
     await updateActions(actions => actions.map(action => action.id === id ? { ...action, ...updatedFields } : action));
     showShoinView('scrolls');
@@ -1763,6 +1781,7 @@ async function rewriteExistingPrompt(prompt, profile, signal) {
 - Clarity and directness
 - No overly verbose instructions
 - Must include {{text}} placeholder for the input text
+- Preserve every {{variable}} in the original exactly as written
 - Keep the same intent but make it more effective
 
 Original prompt:
@@ -1871,7 +1890,183 @@ async function handleCustomInstructionSubmit() {
   }
 }
 
-const panelMessageTypes = new Set(['ACTION_CREATE', 'SHOW_CUSTOM_INSTRUCTION', 'STREAM_ERROR']);
+// Scrolls that need input or review run in the extension, away from page scripts.
+const runner = document.getElementById('scrollRunner');
+const picker = document.getElementById('scrollPicker');
+const runFields = document.getElementById('runFields');
+const runDiff = document.getElementById('runDiff');
+const runStatus = document.getElementById('runStatus');
+const submitRun = document.getElementById('submitRun');
+const retryRun = document.getElementById('retryRun');
+const discardRun = document.getElementById('discardRun');
+let runController;
+
+async function setupWritingSettings() {
+  const preview = document.getElementById('previewRewrites');
+  preview.checked = Boolean((await chrome.storage.local.get('previewRewrites')).previewRewrites);
+  preview.onchange = async () => {
+    try {
+      await chrome.storage.local.set({ previewRewrites: preview.checked });
+    } catch (error) {
+      preview.checked = !preview.checked;
+      showStatus(elements.settingsStatus, error.message, 'error');
+    }
+  };
+  document.getElementById('configureKeys').onclick = () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+  const commands = await chrome.commands.getAll();
+  document.getElementById('shortcutGuide').textContent = commands.map(command =>
+    (command.name === 'run-scroll' ? 'Choose a scroll' : 'Open Kaguya') + ' · ' + (command.shortcut || 'Unassigned')
+  ).join('\n');
+}
+
+function closeRunner() {
+  runController?.abort();
+  runController = null;
+  runner.close();
+  runFields.replaceChildren();
+  runDiff.replaceChildren();
+  picker.onchange = retryRun.onclick = document.getElementById('runForm').onsubmit = null;
+}
+
+runner.oncancel = event => {
+  event.preventDefault();
+  closeRunner();
+};
+discardRun.onclick = closeRunner;
+
+async function startScrollRun(message) {
+  closeRunner();
+  switchTab('chat');
+  if (customInstructionState) hideCustomInstructionModal();
+  const controller = new AbortController();
+  runController = controller;
+  const { signal } = controller;
+  const stored = await chrome.storage.local.get(['actions', 'profiles', 'activeProfileId', 'settings', 'previewRewrites']);
+  if (signal.aborted) return;
+  const config = migrateLegacyStorage(stored);
+  const actions = message.action ? [message.action] : migrateStoredActions(stored.actions).actions.filter(a => !a.hidden);
+  if (!actions.length) throw new Error('Unhide a scroll in Shoin first.');
+  const pickerGroup = document.getElementById('pickerGroup');
+  picker.replaceChildren(...actions.map(a => new Option(
+    (a.mode === 'rewrite' ? 'Rewrite · ' : 'Create · ') + a.label, a.id)));
+  const labels = {
+    title: 'Page title', url: 'Page URL', language: 'Target language',
+    ask: 'Additional instructions', clipboard: 'Paste clipboard text to include'
+  };
+  let action, profile, result;
+
+  function configure() {
+    action = actions[picker.selectedIndex];
+    profile = config.profiles.find(p => p.id === (action.profileId || config.activeProfileId))
+      ?? (action.profileId ? null : config.profiles[0]);
+    pickerGroup.hidden = Boolean(message.action);
+    document.getElementById('runHeading').textContent = message.action ? action.label : 'Run scroll';
+    document.getElementById('runProvider').textContent = profile ? profile.name + ' · ' + profile.model : '';
+    runStatus.className = '';
+    runStatus.textContent = '';
+    result = '';
+    runDiff.replaceChildren();
+    runFields.hidden = false;
+    runFields.replaceChildren();
+    for (const name of scrollVariables(action.prompt_template)) {
+      const group = document.createElement('div');
+      group.className = 'form-group';
+      const label = document.createElement('label');
+      label.textContent = labels[name];
+      const input = document.createElement(name === 'clipboard' ? 'textarea' : 'input');
+      input.id = label.htmlFor = 'variable-' + name;
+      input.name = name;
+      input.required = true;
+      input.autocomplete = 'off';
+      if (name === 'url' || name === 'title') input.value = message[name] || '';
+      group.append(label, input);
+      runFields.append(group);
+    }
+    discardRun.textContent = 'Cancel';
+    retryRun.classList.add('hidden');
+    submitRun.textContent = action.mode === 'create' ? 'Send' : stored.previewRewrites ? 'Preview' : 'Rewrite';
+    submitRun.disabled = !isProfileConfigured(profile);
+    if (submitRun.disabled) {
+      runStatus.className = 'error';
+      runStatus.textContent = profile ? profileSetupMessage : 'This profile was deleted. Choose another in Shoin.';
+    }
+  }
+
+  async function applyResult() {
+    const { tabId, frameId, requestId } = message.selection;
+    const response = await chrome.tabs.sendMessage(tabId, {
+      type: 'REPLACE_TEXT', newText: result, requestId
+    }, { frameId }).catch(() => null);
+    if (signal.aborted) return;
+    if (!response?.success) {
+      await navigator.clipboard.writeText(result);
+      showChatStatus('Result copied.', 'success', 2500);
+    }
+    if (!signal.aborted) closeRunner();
+  }
+
+  async function execute() {
+    if (submitRun.disabled) return;
+    submitRun.disabled = true;
+    retryRun.classList.add('hidden');
+    pickerGroup.hidden = runFields.hidden = true;
+    runStatus.className = '';
+    try {
+      const variables = Object.fromEntries(new FormData(document.getElementById('runForm')));
+      if (action.mode === 'create') {
+        closeRunner();
+        await handleIncomingAction(action, message.text, message.isPageContent, undefined, null, variables, profile);
+        return;
+      }
+      if (result) return await applyResult();
+      runDiff.replaceChildren();
+      runStatus.textContent = 'Rewriting…';
+      const content = applyPromptTemplate(action.prompt_template, message.text, true, variables);
+      let output = '';
+      for await (const chunk of streamOpenAIChat(profile, [{ role: 'user', content }], { signal })) output += chunk;
+      if (signal.aborted) return;
+      if (!output.trim()) throw new Error('The API returned no text.');
+      result = output;
+      if (!stored.previewRewrites) return await applyResult();
+      for (const part of rewriteDiff(message.text, result)) {
+        const node = document.createElement(part.type);
+        node.textContent = part.text;
+        runDiff.append(node);
+      }
+      document.getElementById('runHeading').textContent = 'Review rewrite';
+      runStatus.textContent = message.text === result ? 'No changes suggested.' : 'Accept to replace the selection or copy if unavailable.';
+      submitRun.textContent = 'Accept';
+      discardRun.textContent = 'Discard';
+      retryRun.classList.remove('hidden');
+    } catch (error) {
+      if (signal.aborted) return;
+      runStatus.className = 'error';
+      runStatus.textContent = error.message;
+      if (!result) {
+        submitRun.textContent = 'Retry';
+        runFields.hidden = false;
+      } else {
+        runDiff.textContent = result;
+        submitRun.textContent = 'Apply again';
+      }
+    } finally {
+      if (!signal.aborted) submitRun.disabled = false;
+    }
+  }
+
+  picker.onchange = configure;
+  configure();
+  document.getElementById('runForm').onsubmit = event => {
+    event.preventDefault();
+    execute();
+  };
+  retryRun.onclick = () => { result = ''; execute(); };
+  const immediate = message.action && !runFields.childElementCount && !submitRun.disabled;
+  if (!immediate || action.mode === 'rewrite') runner.showModal();
+  if (immediate) await execute();
+}
+
+const panelMessageTypes = new Set(['RUN_SCROLL', 'ACTION_CREATE', 'SHOW_CUSTOM_INSTRUCTION', 'STREAM_ERROR']);
 
 async function acceptPanelMessage(message) {
   if (!panelMessageTypes.has(message.type) || message.windowId !== panelWindowId || !message.deliveryId) {
@@ -1885,7 +2080,10 @@ async function acceptPanelMessage(message) {
   if (ack?.error) throw new Error(ack.error);
   if (!ack?.received) return { received: false };
 
-  if (message.type === 'ACTION_CREATE') {
+  if (message.type !== 'RUN_SCROLL') closeRunner();
+  if (message.type === 'RUN_SCROLL') {
+    startScrollRun(message).catch(error => showChatStatus(error.message, 'error'));
+  } else if (message.type === 'ACTION_CREATE') {
     handleIncomingAction(message.action, message.text, message.isPageContent).catch(error => {
       showChatStatus(error.message, 'error');
     });

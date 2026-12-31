@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kaguya Writer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A customizable AI toolkit via the browser context menu",
   "permissions": [
     "contextMenus",
@@ -34,6 +34,15 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+Shift+Y" }
+    },
+    "run-scroll": {
+      "suggested_key": { "default": "Alt+Shift+K" },
+      "description": "Choose a scroll for selected text"
+    }
   },
   "action": {
     "default_title": "Open Kaguya Writer",

@@ -13,7 +13,7 @@ const KaguyaShared = (() => {
 - NO multiple versions - provide ONE result only
 - NO questions at the end
 - NO formatting markers like ** or > unless necessary for the output
-- PRESERVE the original language of the input text, detecting nuances and generating output in the same language variant
+- PRESERVE the original language of the input text, detecting nuances and generating output in the same language variant unless explicitly instructed to translate or change languages
 
 `;
 
@@ -100,7 +100,7 @@ const KaguyaShared = (() => {
 
   function isUnmodifiedRetiredAction(action) {
     const original = RETIRED_ACTIONS.get(action.id);
-    return original && action.label === original.label && action.mode === original.mode &&
+    return original && !action.profileId && action.label === original.label && action.mode === original.mode &&
       action.prompt_template === original.prompt_template &&
       (action.tags === undefined || JSON.stringify(action.tags) === JSON.stringify(original.tags));
   }
@@ -110,6 +110,7 @@ const KaguyaShared = (() => {
   }
 
   function migrateStoredActions(actions) {
+    if (actions == null) return { actions: cloneDefaultActions(), changed: true };
     const retained = actions.filter(action => !isUnmodifiedRetiredAction(action));
     let changed = retained.length !== actions.length;
     if (actions.some(action => RETIRED_ACTIONS.has(action.id)) &&
@@ -154,12 +155,17 @@ const KaguyaShared = (() => {
     };
   }
 
-  function applyPromptTemplate(template, text, includeGlobalInstructions = true) {
+  function scrollVariables(template) {
+    return [...new Set(Array.from(template.matchAll(/{{(title|url|language|ask|clipboard)}}/g), m => m[1]))];
+  }
+
+  function applyPromptTemplate(template, text, includeGlobalInstructions = true, variables = {}) {
     const safeText = String(text ?? '');
     const source = String(template ?? '');
-    const prompt = source.includes('{{text}}')
-      ? source.replace(/\{\{text\}\}/g, () => safeText)
-      : source + (safeText ? '\n\n' + safeText : '');
+    // Substitute once so text and variable values can safely contain other placeholders.
+    const filled = source.replace(/{{(text|title|url|language|ask|clipboard)}}/g, (token, name) =>
+      name === 'text' ? safeText : variables[name] ?? token);
+    const prompt = source.includes('{{text}}') || !safeText ? filled : filled + '\n\n' + safeText;
     return includeGlobalInstructions ? GLOBAL_INSTRUCTIONS + prompt : prompt;
   }
 
@@ -336,6 +342,46 @@ const KaguyaShared = (() => {
     }
   }
 
+  // Bound the longest-common-subsequence table for long documents.
+  function rewriteDiff(before, after) {
+    if (before === after) return [{ type: 'span', text: before }];
+    if (before.length + after.length > 100000) return [{ type: 'del', text: before }, { type: 'ins', text: after }];
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+    const words = value => Array.from(segmenter.segment(value), part => part.segment);
+    const a = words(before), b = words(after);
+    const parts = [];
+    function append(type, text) {
+      if (!text) return;
+      if (parts.at(-1)?.type === type) parts.at(-1).text += text;
+      else parts.push({ type, text });
+    }
+    let i = 0, j = 0, m = a.length, n = b.length;
+    while (i < m && j < n && a[i] === b[j]) { i++; j++; }
+    append('span', a.slice(0, i).join(''));
+    while (m > i && n > j && a[m - 1] === b[n - 1]) { m--; n--; }
+    if (i === m || j === n || (m - i + 1) * (n - j + 1) > 500000) {
+      append('del', a.slice(i, m).join(''));
+      append('ins', b.slice(j, n).join(''));
+    } else {
+      const width = n - j + 1;
+      const table = new Uint32Array((m - i + 1) * width);
+      const at = (x, y) => (m - x) * width + n - y;
+      for (let x = m - 1; x >= i; x--) {
+        for (let y = n - 1; y >= j; y--) {
+          table[at(x, y)] = a[x] === b[y] ? 1 + table[at(x + 1, y + 1)]
+            : Math.max(table[at(x + 1, y)], table[at(x, y + 1)]);
+        }
+      }
+      while (i < m || j < n) {
+        if (i < m && j < n && a[i] === b[j]) { append('span', a[i++]); j++; }
+        else if (j === n || (i < m && table[at(i + 1, j)] >= table[at(i, j + 1)])) append('del', a[i++]);
+        else append('ins', b[j++]);
+      }
+    }
+    append('span', a.slice(m).join(''));
+    return parts;
+  }
+
   function buildMenuItemId(context, mode, actionId) {
     return `${context}-${mode}-${actionId}`;
   }
@@ -446,6 +492,8 @@ const KaguyaShared = (() => {
     migrateStoredActions,
     migrateLegacyStorage,
     applyPromptTemplate,
+    scrollVariables,
+    rewriteDiff,
     isValidHttpUrl,
     isLocalApiUrl,
     isProfileConfigured,

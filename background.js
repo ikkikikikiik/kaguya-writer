@@ -3,18 +3,16 @@
 importScripts('shared.js');
 
 const {
-  cloneDefaultActions,
   migrateStoredActions,
   migrateLegacyStorage,
   applyPromptTemplate,
+  scrollVariables,
   isProfileConfigured,
   streamOpenAIChat,
   buildMenuItemId,
   parseMenuItemId
 } = globalThis.KaguyaShared;
 
-let actionsCache;
-let actionsRevision = 0;
 let menuBuildInProgress;
 let menuBuildPending = false;
 
@@ -31,33 +29,21 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  refreshCache().then(buildContextMenus).catch(console.error);
+  buildContextMenus().catch(console.error);
 });
 
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'local' && changes.actions) {
-    actionsRevision++;
-    actionsCache = changes.actions.newValue ?? cloneDefaultActions();
+  if (namespace !== 'local') return;
+  if (changes.actions || changes.previewRewrites || changes.profiles) {
     buildContextMenus().catch(console.error);
   }
 });
 
-async function refreshCache() {
-  const revision = actionsRevision;
-  const { actions } = await chrome.storage.local.get('actions');
-  if (actionsRevision === revision) actionsCache = actions ?? cloneDefaultActions();
-  return actionsCache;
-}
-
 async function initializeStorage() {
   const result = await chrome.storage.local.get(['profiles', 'activeProfileId', 'actions', 'settings']);
   const updates = {};
-  if (result.actions == null) {
-    updates.actions = cloneDefaultActions();
-  } else {
-    const { actions, changed } = migrateStoredActions(result.actions);
-    if (changed) updates.actions = actions;
-  }
+  const { actions, changed } = migrateStoredActions(result.actions);
+  if (changed) updates.actions = actions;
 
   const migrated = migrateLegacyStorage(result);
   if (migrated !== result) {
@@ -65,7 +51,6 @@ async function initializeStorage() {
     Object.assign(updates, { profiles, activeProfileId, settings });
   }
   if (Object.keys(updates).length) await chrome.storage.local.set(updates);
-  await refreshCache();
 }
 
 function buildContextMenus() {
@@ -101,7 +86,14 @@ function createContextMenu(properties) {
 }
 
 async function rebuildContextMenus() {
-  const actions = actionsCache ?? await refreshCache();
+  const { actions: stored, previewRewrites, profiles = [] } =
+    await chrome.storage.local.get(['actions', 'previewRewrites', 'profiles']);
+  const { actions } = migrateStoredActions(stored);
+  const menuTitle = action => {
+    if (!action.profileId) return action.label;
+    const profile = profiles.find(item => item.id === action.profileId);
+    return action.label + ' · ' + (profile?.name || 'Missing profile');
+  };
   const visibleActions = actions.filter(action => !action.hidden);
   const rewriteActions = visibleActions.filter(action => action.mode === 'rewrite');
   const createActions = visibleActions.filter(action => action.mode === 'create');
@@ -118,7 +110,7 @@ async function rebuildContextMenus() {
     await createContextMenu({
       ...pageMenu,
       id: buildMenuItemId('page', 'create', action.id),
-      title: action.label
+      title: menuTitle(action)
     });
   }
 
@@ -131,8 +123,9 @@ async function rebuildContextMenus() {
   for (const action of rewriteActions) {
     await createContextMenu({
       ...selectionMenu,
-      id: buildMenuItemId('sel', action.mode, action.id),
-      title: action.label
+      id: (previewRewrites || scrollVariables(action.prompt_template).length ? 'panel-' : '') +
+        buildMenuItemId('sel', action.mode, action.id),
+      title: menuTitle(action)
     });
   }
   if (rewriteActions.length && createActions.length) {
@@ -142,7 +135,7 @@ async function rebuildContextMenus() {
     await createContextMenu({
       ...selectionMenu,
       id: buildMenuItemId('sel', action.mode, action.id),
-      title: action.label
+      title: menuTitle(action)
     });
   }
 }
@@ -210,10 +203,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   let response;
   switch (message.type) {
     case 'REFRESH_MENUS':
-      response = refreshCache().then(buildContextMenus).then(() => ({ success: true }));
+      response = buildContextMenus().then(() => ({ success: true }));
       break;
     case 'SIDE_PANEL_READY':
     case 'GET_PENDING_PANEL_MESSAGE':
+      // Chrome can retain old registrations across worker restarts. Repair them
+      // without delaying delivery of the action that opened this panel.
+      if (message.type === 'SIDE_PANEL_READY') buildContextMenus().catch(console.error);
       response = accessPanelQueue(() => ({
         pendingMessage: pendingPanelMessages.find(item => item.windowId === message.windowId) ?? null
       }));
@@ -237,13 +233,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+chrome.commands.onCommand.addListener(runShortcut);
+
+function runShortcut(command, tab) {
+  if (command !== 'run-scroll' || tab?.id == null) return;
+  const selection = { tabId: tab.id, frameId: 0, requestId: crypto.randomUUID() };
+  const capture = sendToContentScript(tab.id, { type: 'SHORTCUT_SELECTION', requestId: selection.requestId });
+  const opened = chrome.sidePanel.open({ windowId: tab.windowId });
+  return Promise.all([capture, opened]).then(([result]) => {
+    if (!result?.text?.trim()) throw new Error('Select text on the page before choosing a scroll.');
+    return deliverToSidePanel(tab.windowId, {
+      type: 'RUN_SCROLL', text: result.text, selection, title: tab.title, url: tab.url
+    });
+  }).catch(error => deliverToSidePanel(tab.windowId, { type: 'STREAM_ERROR', error: error.message }));
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  const parsed = parseMenuItemId(info.menuItemId);
+  // Encode panel routing in the menu so open() runs in the click gesture even on cold starts.
+  const panelRewrite = String(info.menuItemId).startsWith('panel-');
+  const parsed = parseMenuItemId(String(info.menuItemId).replace(/^panel-/, ''));
   const customInstruction = ['sel-custom-instruction', 'page-custom-instruction'].includes(info.menuItemId);
   if ((!parsed && !customInstruction) || tab?.id == null) return;
 
   // Open within the click gesture, including after a cold worker start.
-  const panelOpened = customInstruction || parsed.mode === 'create'
+  const panelOpened = customInstruction || panelRewrite || parsed.mode === 'create'
     ? chrome.sidePanel.open({ windowId: tab.windowId })
     : null;
   handleContextMenuClick(info, tab, parsed, customInstruction, panelOpened).catch(console.error);
@@ -272,19 +285,27 @@ async function handleContextMenuClick(info, tab, parsed, customInstruction, pane
     return;
   }
 
-  const actions = await refreshCache();
+  const { actions } = migrateStoredActions((await chrome.storage.local.get('actions')).actions);
   const action = actions.find(item => item.id === parsed.actionId && item.mode === parsed.mode && !item.hidden);
   if (!action) {
     await buildContextMenus();
     return;
   }
 
-  if (parsed.mode === 'rewrite') {
+  if (parsed.mode === 'rewrite' && !panelOpened) {
     if (text) await handleRewriteMode(action, text, selection);
-  } else if (parsed.context === 'page') {
-    await handleCreateModeWithPageContent(action, tab);
-  } else {
-    await deliverToSidePanel(tab.windowId, { type: 'ACTION_CREATE', action, text, isPageContent: false });
+    return;
+  }
+
+  const isPageContent = parsed.context === 'page';
+  try {
+    const page = isPageContent ? await extractTabPageContent(tab.id) : tab;
+    await deliverToSidePanel(tab.windowId, {
+      type: 'RUN_SCROLL', action, text: isPageContent ? page.content : text,
+      title: page.title, url: page.url, selection, isPageContent
+    });
+  } catch (error) {
+    await deliverToSidePanel(tab.windowId, { type: 'STREAM_ERROR', error: error.message });
   }
 }
 
@@ -323,20 +344,15 @@ async function extractTabPageContent(tabId) {
   return extracted;
 }
 
-async function handleCreateModeWithPageContent(action, tab) {
-  let message;
-  try {
-    const { content } = await extractTabPageContent(tab.id);
-    message = { type: 'ACTION_CREATE', action, text: content, isPageContent: true };
-  } catch (error) {
-    message = { type: 'STREAM_ERROR', error: error.message };
-  }
-  await deliverToSidePanel(tab.windowId, message);
-}
-
-async function getActiveProfile() {
-  const result = await chrome.storage.local.get(['profiles', 'activeProfileId', 'settings']);
+async function getInstantRewriteProfile(profileId) {
+  const result = await chrome.storage.local.get(['profiles', 'activeProfileId', 'settings', 'previewRewrites']);
+  if (result.previewRewrites) throw new Error('Preview was enabled. Reopen the menu to review your rewrite.');
   const { profiles, activeProfileId } = migrateLegacyStorage(result);
+  if (profileId) {
+    const pinned = profiles.find(profile => profile.id === profileId);
+    if (!pinned) throw new Error('Choose a new profile for this scroll in Shoin.');
+    return pinned;
+  }
   return profiles.find(profile => profile.id === activeProfileId) || profiles[0];
 }
 
@@ -347,7 +363,8 @@ async function handleRewriteMode(action, selectedText, { tabId, frameId, request
   });
 
   try {
-    const profile = await getActiveProfile();
+    if (scrollVariables(action.prompt_template).length) throw new Error('Reopen the menu to fill in this scroll.');
+    const profile = await getInstantRewriteProfile(action.profileId);
     if (!isProfileConfigured(profile)) {
       throw new Error('Configure an API URL, model, and any required API key in Settings.');
     }
@@ -370,5 +387,3 @@ async function handleRewriteMode(action, selectedText, { tabId, frameId, request
 chrome.action.onClicked.addListener(tab => {
   chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
 });
-
-refreshCache().catch(console.error);

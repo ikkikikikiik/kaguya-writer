@@ -419,3 +419,24 @@ test('scroll naming preserves provider errors without retrying them', async t =>
   await assert.rejects(shared.generateScrollName('Rewrite {{text}}', localProfile), /Invalid API key/);
   assert.equal(mock.mock.calls.length, 1);
 });
+
+test('scroll fields are unique, explicit and substituted without recursively expanding input', () => {
+  const template = '{{ask}} {{language}} {{title}} {{url}} {{clipboard}} {{ask}} {{text}} {{other}}';
+  assert.deepEqual(shared.scrollVariables(template), ['ask', 'language', 'title', 'url', 'clipboard']);
+  const fields = { ask: '$&', language: 'French', title: '{{text}}', url: 'https://example.org', clipboard: '{{ask}}' };
+  assert.equal(applyPromptTemplate(template, '{{url}}', false, fields),
+    '$& French {{text}} https://example.org {{ask}} $& {{url}} {{other}}');
+});
+
+test('rewrite previews preserve both texts including whitespace and long replacements', () => {
+  for (const [original, rewrite] of [
+    ['This is a test.', 'This was a test.'],
+    ['Same', 'Same'], ['', 'New'], ['Removed', ''],
+    ['日本語の文です。', '日本語の文章です。'], ['A\nB   C', 'A\nB C!'],
+    ['start ' + 'old '.repeat(1000) + 'end', 'start ' + 'new '.repeat(1000) + 'end']
+  ]) {
+    const diff = shared.rewriteDiff(original, rewrite);
+    assert.equal(diff.filter(part => part.type !== 'ins').map(part => part.text).join(''), original);
+    assert.equal(diff.filter(part => part.type !== 'del').map(part => part.text).join(''), rewrite);
+  }
+});

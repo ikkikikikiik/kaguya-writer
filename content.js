@@ -8,6 +8,18 @@
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
+      case 'SHORTCUT_SELECTION': {
+        const source = document.activeElement;
+        if (source?.matches('input[type=password]')) {
+          sendResponse({ text: '' });
+          break;
+        }
+        const target = captureSelection(source);
+        const text = target?.text || window.getSelection()?.toString() || '';
+        if (target) storeTarget(message.requestId, target);
+        sendResponse({ text, editable: Boolean(target) });
+        break;
+      }
       case 'CAPTURE_SELECTION':
         rememberSelection(message);
         sendResponse({ success: true });
@@ -162,7 +174,10 @@
     if (!message.editable || !target || !message.requestId) return;
     const normalize = text => text.replace(/\s+/g, ' ').trim();
     if (!target.text || normalize(target.text) !== normalize(message.originalText)) return;
-    const { requestId } = message;
+    storeTarget(message.requestId, target);
+  }
+
+  function storeTarget(requestId, target) {
     targets.set(requestId, target);
     setTimeout(() => targets.delete(requestId), 5 * 60 * 1000);
   }

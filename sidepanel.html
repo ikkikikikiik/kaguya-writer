@@ -174,6 +174,14 @@
       </div>
 
       <div class="card">
+        <h3>Writing</h3>
+        <label><input type="checkbox" id="previewRewrites"> Preview rewrites before applying</label>
+        <p class="description">Review changes in the panel, retry or discard. Applies to Rewrite scrolls.</p>
+        <div id="shortcutGuide" class="description"></div>
+        <button id="configureKeys" class="btn btn-text">Customize shortcuts ↗</button>
+      </div>
+
+      <div class="card">
         <h3>Quick Reference</h3>
         <div class="provider-hints">
           <details>
@@ -261,12 +269,21 @@
             </div>
 
             <div class="form-group">
+              <label for="scrollProfile">AI profile for this scroll</label>
+              <select id="scrollProfile"></select>
+            </div>
+
+            <div class="form-group">
               <label for="scrollTags">Tags <span class="label-hint">(comma separated)</span></label>
               <input type="text" id="scrollTags" placeholder="e.g., business, formal, professional">
             </div>
 
             <div class="form-group">
               <label for="scrollPrompt">Prompt Template</label>
+              <details class="variable-help">
+                <summary>Template variables</summary>
+                <p>Use {{text}} for the selection or page. Add {{title}} or {{url}} for page details, {{language}} for a target language, {{ask}} for instructions or {{clipboard}} to paste text manually. Review extra values before sending.</p>
+              </details>
               <div class="prompt-input-wrapper">
                 <textarea id="scrollPrompt" rows="15" placeholder="e.g., Rewrite the following text to be more professional: {{text}}
 
@@ -318,12 +335,21 @@ Use {{text}} as a placeholder for the selected text."></textarea>
             </div>
 
             <div class="form-group">
+              <label for="editScrollProfile">AI profile for this scroll</label>
+              <select id="editScrollProfile"></select>
+            </div>
+
+            <div class="form-group">
               <label for="editScrollTags">Tags <span class="label-hint">(comma separated)</span></label>
               <input type="text" id="editScrollTags" placeholder="e.g., business, formal, professional">
             </div>
 
             <div class="form-group">
               <label for="editScrollPrompt">Prompt Template</label>
+              <details class="variable-help">
+                <summary>Template variables</summary>
+                <p>Use {{text}} for the selection or page. Add {{title}} or {{url}} for page details, {{language}} for a target language, {{ask}} for instructions or {{clipboard}} to paste text manually. Review extra values before sending.</p>
+              </details>
               <div class="prompt-input-wrapper">
                 <textarea id="editScrollPrompt" rows="15" placeholder="Use {{text}} as a placeholder for the selected text."></textarea>
                 <button id="editSmartRewriteBtn" class="smart-rewrite-btn" title="Smart rewrite" aria-label="Smart rewrite">
@@ -376,6 +402,25 @@ Use {{text}} as a placeholder for the selected text."></textarea>
       <div id="customInstructionStatus" class="status" role="status"></div>
     </div>
   </div>
+
+  <dialog id="scrollRunner" class="modal-content" aria-labelledby="runHeading">
+    <form id="runForm">
+      <h2 id="runHeading">Run scroll</h2>
+      <div class="form-group" id="pickerGroup">
+        <label for="scrollPicker">Choose a scroll</label>
+        <select id="scrollPicker"></select>
+      </div>
+      <p id="runProvider" class="modal-subtitle"></p>
+      <div id="runFields"></div>
+      <div id="runDiff" dir="auto"></div>
+      <p id="runStatus" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="discardRun">Cancel</button>
+        <button type="button" class="btn btn-secondary hidden" id="retryRun">Retry</button>
+        <button class="btn btn-primary" id="submitRun">Run</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="marked.min.js"></script>
   <script src="pdf.min.js"></script>

@@ -46,6 +46,17 @@ Select the clock beside **New chat** to browse conversations, newest first. Sear
 - **Rewrite** replaces the selection in an editable field. On a read-only page, or if the original text has changed, it copies the result to the clipboard.
 - **Custom instructions** on a selection follow the same rules as Rewrite and also show the result in chat. Whole-page actions stay in chat.
 
+### Writing tools
+
+Enable **Settings → Writing → Preview rewrites before applying** to see additions and deletions in the side panel. **Accept** applies the rewrite or copies it if the selection is unavailable. **Retry** makes another AI request. **Discard** or Escape leaves the text and clipboard unchanged. Preview is off by default and applies to Rewrite scrolls only.
+
+| Default shortcut | Action |
+|---|---|
+| Alt+Shift+K | Choose a visible scroll for text selected in the main page |
+| Alt+Shift+Y | Open Kaguya Writer |
+
+Use Option on macOS. Check **Settings → Writing** for your assigned keys. If a shortcut conflicts with another extension or the OS, use **Customize shortcuts** to reassign it. For embedded editors in frames, use the right-click menu.
+
 ### Page-aware chat
 
 Opening the side panel or starting a new chat attaches a snapshot of the active webpage. Choose **Summarize this page** for an immediate summary or **Suggest questions…** to request four questions. Click a question to send it immediately with the page. Your draft stays in the composer. Both actions use the most recently attached page. Removing the last page hides the actions.
@@ -73,7 +84,19 @@ Go to **Shoin** tab in the side panel to:
 - **Hide/unhide** - Hide scrolls from context menu without deleting
 - **Edit scrolls** - Modify existing scrolls, including defaults
 - **Smart rewrite** - AI-assisted prompt optimization
-- Use `{{text}}` placeholder for selected content
+- **AI profile for this scroll** - Choose a saved profile or use the active profile. The override applies only to running that scroll. Follow-ups use the chat profile. If a pinned profile is deleted, edit the scroll to choose a replacement.
+
+### Template variables
+
+Try `Translate {{text}} into {{language}}. {{ask}}`. When running the scroll, enter a target language and instructions such as “Keep product names unchanged.” Review the extra fields before sending. These values become part of the prompt.
+
+| Variable | Value |
+|---|---|
+| `{{text}}` | Selected text or page content |
+| `{{title}}`, `{{url}}` | Editable page title and address. Remove sensitive URL parameters before sending. |
+| `{{language}}` | Target language you enter |
+| `{{ask}}` | Instructions you enter each time |
+| `{{clipboard}}` | Text you paste manually. Kaguya never reads your clipboard automatically. |
 
 ## Privacy
 
