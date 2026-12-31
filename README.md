@@ -46,6 +46,14 @@ Select the clock beside **New chat** and choose **Chats**. Search titles and vis
 - Select the bookmark beneath one of your prompts to open **Save as scroll**. Edit the template, give it a name and choose **Craft Scroll**. Use `{{text}}` where the selected text should go.
 - The trash icon deletes a chat. **Delete all** clears every conversation, including pinned chats and chats outside the search. Saved quotes are separate.
 
+### Local backup and restore
+
+In **Settings → Local backup**, choose **Export backup** to download an unencrypted JSON file with saved chats, sent attachments, quotes, Shoin scrolls, provider profiles and the rewrite preview preference.
+
+**Include API keys** is off by default and resets after export. Enable it and confirm to save provider keys in plain text. Anyone with that file can use those keys. Even with keys excluded, URLs, chats, prompts and attachments may contain sensitive information.
+
+Choose **Restore backup**, select a trusted file and confirm the counts. Existing chats, quotes, customized scrolls and saved keys take priority. Conflicting provider profiles are added separately. New profiles imported without keys may need a key before use. Backups are unavailable in incognito windows.
+
 ### Quote notebook
 
 Select text on a webpage and right-click → **Kaguya Writer → Save quote**. Under **History → Quotes**, search the text, page title, URL, notes or tags. Select the title to reopen the source. **Export all .md** downloads the entire notebook, including notes and tags.
@@ -85,6 +93,8 @@ Switching tabs keeps the current snapshot. Use **New chat** to start with the ne
 Kaguya matches keywords locally and samples passages across longer documents. It can miss information, especially in scanned PDFs without extractable text. Web snapshots contain up to 250,000 characters. Chat requests include up to 6,000 characters of excerpts per source, sharing an 18,000-character budget across sources in the conversation. Titles, URLs, page labels, chat messages and images are separate from that budget. No search service, embedding API or additional API key is required.
 
 ## API Setup
+
+To reuse a saved configuration, click the **Clone profile** icon beside **Active Profile**. The copy becomes active with the same API URL, API key and model. Rename it, change the model and click **Save Profile**. Scrolls assigned to the original profile stay with it.
 
 Any OpenAI-compatible endpoint works:
 

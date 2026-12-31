@@ -58,6 +58,7 @@ const elements = {
   // Profile Management
   chatProfile: document.getElementById('chatProfile'),
   profileSelect: document.getElementById('profileSelect'),
+  cloneProfile: document.getElementById('cloneProfile'),
   deleteProfile: document.getElementById('deleteProfile'),
   profileName: document.getElementById('profileName'),
   apiUrl: document.getElementById('apiUrl'),
@@ -126,8 +127,10 @@ async function init() {
   privateWindow ||= currentWindow.incognito;
   setupEventListeners();
   await loadProfiles();
-  setupWritingSettings().catch(error => showStatus(elements.settingsStatus, error.message, 'error'));
+  document.getElementById('profileSettings').open = !isProfileConfigured(getActiveProfile());
+  setupWritingSettings().catch(error => showStatus(document.getElementById('writingStatus'), error.message, 'error'));
   await loadActions();
+  localBackup.setup();
   renderChat();
 
   panelWindowId = currentWindow.id;
@@ -215,7 +218,9 @@ function setupEventListeners() {
   elements.chatProfile.addEventListener('change', handleProfileSelect);
   elements.profileSelect.addEventListener('change', handleProfileSelect);
   elements.saveProfile.addEventListener('click', saveProfile);
-  elements.newProfile.addEventListener('click', createNewProfile);
+  elements.newProfile.addEventListener('click', () => createNewProfile());
+  setupEndpointCopy();
+  elements.cloneProfile.addEventListener('click', () => createNewProfile(getActiveProfile()));
   elements.deleteProfile.addEventListener('click', deleteCurrentProfile);
   
   // Shoin (Scrolls) - Navigation
@@ -702,6 +707,28 @@ async function handleIncomingAction(action, text, isPageContent = false, display
 
 // ==================== PROFILE FUNCTIONS ====================
 
+function setupEndpointCopy() {
+  const template = document.getElementById('copyEndpoint');
+  for (const row of document.querySelectorAll('.provider-hints li')) {
+    const url = row.querySelector('span');
+    const button = template.content.firstElementChild.cloneNode(true);
+    button.title = 'Copy ' + row.querySelector('strong').textContent + ' URL';
+    button.setAttribute('aria-label', button.title);
+    const feedback = document.createElement('div');
+    feedback.setAttribute('role', 'status');
+    url.before(feedback);
+    row.append(button);
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(url.textContent);
+        showStatus(feedback, 'Copied!', 'success', 'status', 1500);
+      } catch {
+        showStatus(feedback, 'Could not copy. Select the URL to copy it manually.', 'error');
+      }
+    };
+  }
+}
+
 // Load profiles from storage
 async function loadProfiles() {
   const stored = await chrome.storage.local.get(['profiles', 'activeProfileId', 'settings']);
@@ -805,22 +832,36 @@ async function saveProfile() {
   }
 }
 
-// Create new profile
-async function createNewProfile() {
-  const newProfile = {
-    ...DEFAULT_PROFILE,
-    id: 'profile-' + Date.now(),
-    name: 'New Profile'
-  };
-  
-  profiles.push(newProfile);
-  activeProfileId = newProfile.id;
-  
-  await saveProfilesToStorage();
+async function createNewProfile(source) {
+  let name = 'New Profile';
+  if (source) {
+    const changed = elements.profileName.value !== source.name || elements.apiUrl.value !== source.apiUrl ||
+      elements.apiKey.value !== source.apiKey || elements.model.value !== source.model;
+    if (changed && !confirm('Discard unsaved changes and clone the saved profile?')) return;
+    const base = source.name + ' (copy)';
+    name = base;
+    let number = 2;
+    while (profiles.some(profile => profile.name === name)) name = base + ' ' + number++;
+  }
+  const previous = profiles;
+  const previousId = activeProfileId;
+  const profile = { ...(source || DEFAULT_PROFILE), id: 'profile-' + crypto.randomUUID(), name };
+  profiles = [...profiles, profile];
+  activeProfileId = profile.id;
+  try {
+    await saveProfilesToStorage();
+  } catch (error) {
+    profiles = previous;
+    activeProfileId = previousId;
+    showStatus(elements.settingsStatus, error.message, 'error');
+    return;
+  }
   renderProfileSelect();
   loadActiveProfile();
   renderPageActions();
-  showStatus(elements.settingsStatus, 'New profile created!', 'success');
+  elements.profileName.focus();
+  elements.profileName.select();
+  showStatus(elements.settingsStatus, source ? 'Profile cloned!' : 'New profile created!', 'success');
 }
 
 // Delete current profile
@@ -1848,7 +1889,7 @@ async function setupWritingSettings() {
       await chrome.storage.local.set({ previewRewrites: preview.checked });
     } catch (error) {
       preview.checked = !preview.checked;
-      showStatus(elements.settingsStatus, error.message, 'error');
+      showStatus(document.getElementById('writingStatus'), error.message, 'error');
     }
   };
   document.getElementById('configureKeys').onclick = () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });

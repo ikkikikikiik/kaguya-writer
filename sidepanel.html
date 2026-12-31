@@ -181,8 +181,8 @@
 
     <!-- Settings Tab -->
     <section id="settings" class="tab-content">
-      <div class="card">
-        <h2>API Profiles</h2>
+      <details class="card" id="profileSettings">
+        <summary>API Profiles</summary>
         
         <!-- Profile Selector -->
         <div class="form-group">
@@ -191,6 +191,12 @@
             <select id="profileSelect">
               <option value="">Loading profiles...</option>
             </select>
+            <button id="cloneProfile" class="btn btn-small" title="Clone profile including API key" aria-label="Clone profile">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                <rect x="8" y="8" width="13" height="13" rx="2"/>
+                <path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>
+              </svg>
+            </button>
             <button id="deleteProfile" class="btn btn-small btn-danger" title="Delete profile" aria-label="Delete profile">✕</button>
           </div>
         </div>
@@ -204,7 +210,29 @@
         <div class="form-group">
           <label for="apiUrl">API URL</label>
           <input type="text" id="apiUrl" placeholder="https://api.openai.com/v1/chat/completions">
-          <small class="hint">Any OpenAI-compatible endpoint</small>
+          <details class="provider-hints">
+            <summary>Quick Reference</summary>
+            <p class="description">Use any OpenAI-compatible endpoint.</p>
+            <ul class="hint-list">
+              <li><div><strong>OpenAI</strong><span>https://api.openai.com/v1/chat/completions</span></div></li>
+              <li><div><strong>Gemini</strong><span>https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</span></div></li>
+              <li><div><strong>Groq</strong><span>https://api.groq.com/openai/v1/chat/completions</span></div></li>
+              <li><div><strong>DeepSeek</strong><span>https://api.deepseek.com/chat/completions</span></div></li>
+              <li><div><strong>Moonshot</strong><span>https://api.moonshot.ai/v1/chat/completions</span></div></li>
+              <li><div><strong>OpenRouter</strong><span>https://openrouter.ai/api/v1/chat/completions</span></div></li>
+              <li><div><strong>Local (LM Studio)</strong><span>http://localhost:1234/v1/chat/completions</span></div></li>
+              <li><div><strong>Local (Ollama)</strong><span>http://localhost:11434/v1/chat/completions</span></div></li>
+            </ul>
+            <p class="hint">Local endpoints also accept <strong>127.0.0.1</strong> in place of localhost.</p>
+            <template id="copyEndpoint">
+              <button type="button" class="btn btn-small">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+              </button>
+            </template>
+          </details>
         </div>
 
         <div class="form-group">
@@ -224,35 +252,29 @@
           <button id="newProfile" class="btn btn-secondary">New Profile</button>
         </div>
         <div id="settingsStatus" class="status"></div>
-      </div>
+      </details>
 
-      <div class="card">
-        <h3>Writing</h3>
+      <details class="card">
+        <summary>Writing</summary>
         <label><input type="checkbox" id="previewRewrites"> Preview rewrites before applying</label>
         <p class="description">Review changes in the panel, retry or discard. Applies to Rewrite scrolls.</p>
+        <div id="writingStatus" class="status" role="status"></div>
         <div id="shortcutGuide" class="description"></div>
         <button id="configureKeys" class="btn btn-text">Customize shortcuts ↗</button>
-      </div>
+      </details>
 
-      <div class="card">
-        <h3>Quick Reference</h3>
-        <div class="provider-hints">
-          <details>
-            <summary>Common API Endpoints</summary>
-            <ul class="hint-list">
-              <li><strong>OpenAI:</strong> https://api.openai.com/v1/chat/completions</li>
-              <li><strong>Gemini:</strong> https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</li>
-              <li><strong>Groq:</strong> https://api.groq.com/openai/v1/chat/completions</li>
-              <li><strong>DeepSeek:</strong> https://api.deepseek.com/chat/completions</li>
-              <li><strong>Moonshot:</strong> https://api.moonshot.ai/v1/chat/completions</li>
-              <li><strong>OpenRouter:</strong> https://openrouter.ai/api/v1/chat/completions</li>
-              <li><strong>Local (LM Studio):</strong> http://localhost:1234/v1/chat/completions</li>
-              <li><strong>Local (Ollama):</strong> http://localhost:11434/v1/chat/completions</li>
-              <li>Local endpoints also accept <strong>127.0.0.1</strong> in place of localhost.</li>
-            </ul>
-          </details>
+      <details class="card">
+        <summary>Local backup</summary>
+        <p class="description">Save chats, attachments, quotes, scrolls and profiles as a JSON file. The file is unencrypted.</p>
+        <label class="backup-option"><input type="checkbox" id="includeKeys" autocomplete="off"> Include API keys</label>
+        <p id="backupWarning" class="description">Keys are omitted. Conversations and endpoint URLs may still contain private information.</p>
+        <div class="button-group">
+          <button id="exportBackup" class="btn btn-secondary">Export backup</button>
+          <button id="restoreBackup" class="btn btn-secondary">Restore backup</button>
         </div>
-      </div>
+        <input type="file" id="backupFile" accept=".json,application/json" hidden>
+        <div id="backupStatus" class="status" role="status"></div>
+      </details>
     </section>
 
     <!-- Shoin (Scriptorium) Tab -->
@@ -504,6 +526,7 @@ Use {{text}} as a placeholder for the selected text."></textarea>
   <script src="research.js"></script>
   <script src="sources.js"></script>
   <script src="library.js"></script>
+  <script src="backup.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 </html>

@@ -115,8 +115,52 @@ const chatHistory = (() => {
     }, [store]);
   }
 
+  // Keep summaries and transcripts from the same point in time.
+  async function snapshot() {
+    const chats = [];
+    const quotes = await run('readonly', (summaries, messages, quotes) => {
+      const scan = summaries.openCursor();
+      scan.onsuccess = () => {
+        const cursor = scan.result;
+        if (!cursor) return;
+        const summary = cursor.value;
+        const request = messages.get(summary.id);
+        request.onsuccess = () => chats.push({ summary, messages: request.result });
+        cursor.continue();
+      };
+      return quotes.getAll();
+    }, ['summaries', 'messages', 'quotes']);
+    return { chats, quotes };
+  }
+
+  async function restore({ chats, quotes }) {
+    let added = 0;
+    await run('readwrite', (summaries, messages, text, notebook) => {
+      for (const chat of chats) {
+        const { id } = chat.summary;
+        const check = summaries.getKey(id);
+        check.onsuccess = () => {
+          if (check.result !== undefined) return;
+          summaries.add(chat.summary);
+          messages.add(chat.messages, id);
+          text.add(searchable(chat.messages), id);
+          added++;
+        };
+      }
+      for (const quote of quotes) {
+        const check = notebook.getKey(quote.id);
+        check.onsuccess = () => {
+          if (check.result !== undefined) return;
+          notebook.add(quote);
+          added++;
+        };
+      }
+    }, ['summaries', 'messages', 'text', 'quotes']);
+    return added;
+  }
+
   return {
-    save, search,
+    save, search, snapshot, restore,
     updateChat: (id, changes) => update('summaries', id, changes),
     addQuote: quote => run('readwrite', quotes => quotes.add(quote), ['quotes']),
     listQuotes: () => run('readonly', quotes => quotes.getAll(), ['quotes']),

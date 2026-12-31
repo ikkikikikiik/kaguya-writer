@@ -39,6 +39,7 @@ async function testWriting() {
     await panel.goto('chrome-extension://' + new URL(worker.url()).hostname + '/sidepanel.html');
     await panel.bringToFront();
     await panel.click('[data-tab=settings]');
+    await panel.getByText('Writing', { exact: true }).click();
     assert.match(await panel.textContent('#shortcutGuide'), /Choose a scroll/);
     await panel.check('#previewRewrites');
     await panel.click('[data-tab=shoin]');
