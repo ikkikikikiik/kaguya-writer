@@ -46,6 +46,10 @@ Select the clock beside **New chat** and choose **Chats**. Search titles and vis
 - Select the bookmark beneath one of your prompts to open **Save as scroll**. Edit the template, give it a name and choose **Craft Scroll**. Use `{{text}}` where the selected text should go.
 - The trash icon deletes a chat. **Delete all** clears every conversation, including pinned chats and chats outside the search. Saved quotes are separate.
 
+### Appearance
+
+Open **Settings → Appearance** and choose a preset or click the color swatch to preview a custom tint with RGB sliders or a hex code. Choose **Apply** to save or press Escape to cancel. The glass background, buttons, chat bubbles and right-click notifications follow your choice. **Reset** restores the original blue and violet theme. The color is saved locally and included in backups. Restoring a backup keeps any color preference already set on this device.
+
 ### Local backup and restore
 
 In **Settings → Local backup**, choose **Export backup** to download an unencrypted JSON file with saved chats, sent attachments, quotes, Shoin scrolls, provider profiles and the rewrite preview preference.

@@ -3,7 +3,7 @@
 const localBackup = (() => {
   const format = 'kaguya-writer';
   const version = 1;
-  const storageKeys = ['profiles', 'activeProfileId', 'actions', 'previewRewrites'];
+  const storageKeys = ['profiles', 'activeProfileId', 'actions', 'previewRewrites', 'themeColor'];
 
   function profileFields({ id, name, apiUrl, model, apiKey }, includeKeys) {
     const profile = { id, name, apiUrl, model };
@@ -18,6 +18,7 @@ const localBackup = (() => {
       format, version, exportedAt: new Date().toISOString(),
       profiles: stored.profiles.map(profile => profileFields(profile, includeKeys)),
       activeProfileId: stored.activeProfileId,
+      themeColor: stored.themeColor || '',
       previewRewrites: Boolean(stored.previewRewrites),
       actions: migrateStoredActions(stored.actions).actions,
       ...await chatHistory.snapshot()
@@ -41,6 +42,8 @@ const localBackup = (() => {
       return ids;
     }
     check(data?.format === format && data.version === version && typeof data.previewRewrites === 'boolean');
+    check(data.themeColor === undefined || data.themeColor === '' ||
+      (string(data.themeColor) && /^#[0-9a-f]{6}$/i.test(data.themeColor)));
     check(records(data.profiles).has(data.activeProfileId));
     for (const p of data.profiles) {
       check(string(p.name) && string(p.model) && string(p.apiUrl) && isValidHttpUrl(p.apiUrl));
@@ -110,6 +113,7 @@ const localBackup = (() => {
     updates.profiles = profiles;
     updates.activeProfileId = activeProfileId;
     updates.settings = profiles.find(p => p.id === activeProfileId);
+    if (stored.themeColor === undefined && data.themeColor !== undefined) updates.themeColor = data.themeColor;
     updates.previewRewrites = stored.previewRewrites ?? data.previewRewrites;
 
     const actions = migrateStoredActions(stored.actions).actions.slice();

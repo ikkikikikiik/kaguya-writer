@@ -24,6 +24,8 @@ async function testBackup() {
     panel.on('dialog', dialog => dialog.accept());
     await panel.goto('chrome-extension://' + new URL(worker.url()).hostname + '/sidepanel.html');
     await panel.click('[data-tab=settings]');
+    await panel.getByText('Appearance', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Mint', exact: true }).click();
     await panel.getByText('Local backup', { exact: true }).click();
     await panel.evaluate(async () => {
       await chatHistory.save({ id: 'chat', messages: [{ id: 'one', role: 'user', content: 'Find me',
@@ -44,6 +46,7 @@ async function testBackup() {
       assert.match(await panel.textContent('#backupStatus'), new RegExp(expected));
     }
     const clean = await download();
+    assert.equal(clean.themeColor, '#37cfa1');
     assert.equal(JSON.stringify(clean).includes('SYNTHETIC'), false);
     assert.equal('apiKey' in clean.profiles[0], false);
     await panel.check('#includeKeys');
@@ -54,6 +57,7 @@ async function testBackup() {
     const profiles = () => panel.evaluate(async () => (await chrome.storage.local.get('profiles')).profiles);
     assert.deepEqual(await profiles(), full.profiles);
     await panel.evaluate(async () => {
+      await chrome.storage.local.remove('themeColor');
       await chatHistory.remove();
       await chatHistory.removeQuote('quote');
       await chrome.storage.local.set({ profiles: [DEFAULT_PROFILE], actions: cloneDefaultActions() });
@@ -62,6 +66,7 @@ async function testBackup() {
     assert.equal((await profiles())[0].apiKey, '');
     await restore(clean);
     assert.equal((await profiles())[0].apiKey, '');
+    assert.equal(await panel.textContent('#themeValue'), '#37CFA1');
     assert.deepEqual(await panel.evaluate(() => chatHistory.snapshot()), { chats: clean.chats, quotes: clean.quotes });
     assert.ok(await panel.evaluate(async () => (await chatHistory.search('find', () => true)).has('chat')));
     assert.equal(await panel.evaluate(async () => (await chrome.storage.local.get('actions')).actions[0].profileId), 'default');

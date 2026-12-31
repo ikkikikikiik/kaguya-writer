@@ -255,6 +255,24 @@
       </details>
 
       <details class="card">
+        <summary>Appearance</summary>
+        <div class="theme-row">
+          <label for="themeColor">Theme color</label>
+          <output id="themeValue" for="themeColor">Default</output>
+          <button id="themeColor" aria-haspopup="dialog" aria-label="Choose a custom color" title="Choose a custom color"></button>
+        </div>
+        <div class="theme-row" role="group" aria-label="Color presets">
+          <button data-tint="#739fff" aria-label="Sky" title="Sky"></button>
+          <button data-tint="#ad7aff" aria-label="Violet" title="Violet"></button>
+          <button data-tint="#f16d9d" aria-label="Rose" title="Rose"></button>
+          <button data-tint="#ff994d" aria-label="Amber" title="Amber"></button>
+          <button data-tint="#37cfa1" aria-label="Mint" title="Mint"></button>
+          <button id="resetTheme" class="btn btn-text">Reset</button>
+        </div>
+        <div id="themeStatus" class="status error" role="status"></div>
+      </details>
+
+      <details class="card">
         <summary>Writing</summary>
         <label><input type="checkbox" id="previewRewrites"> Preview rewrites before applying</label>
         <p class="description">Review changes in the panel, retry or discard. Applies to Rewrite scrolls.</p>
@@ -482,6 +500,28 @@ Use {{text}} as a placeholder for the selected text."></textarea>
     </div>
   </div>
 
+  <dialog id="colorDialog" aria-labelledby="colorTitle">
+    <form method="dialog">
+      <h3 id="colorTitle">Theme color</h3>
+      <div class="theme-row">
+        <span id="colorPreview"></span>
+        <input id="colorHex" aria-label="Hex color" pattern="#?[0-9a-fA-F]{6}" required maxlength="7" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn btn-small" id="sampleColor" title="Pick a screen color" aria-label="Pick a screen color" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="m14 6 3-3a3 3 0 0 1 4 4l-3 3m-6-6 8 8M13 6 3 16v5h5l10-10"/>
+          </svg>
+        </button>
+      </div>
+      <label>Red <input type="range" min="0" max="255"><output></output></label>
+      <label>Green <input type="range" min="0" max="255"><output></output></label>
+      <label>Blue <input type="range" min="0" max="255"><output></output></label>
+      <div class="button-group">
+        <button class="btn btn-secondary" type="button" id="cancelColor">Cancel</button>
+        <button class="btn btn-primary" type="submit">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="tabPicker" class="modal-content research-dialog" aria-labelledby="tabsTitle">
     <h3 id="tabsTitle">Attach tabs</h3>
     <p class="modal-subtitle">Choose pages in this window. Text stays local until you send a message.</p>
@@ -526,6 +566,7 @@ Use {{text}} as a placeholder for the selected text."></textarea>
   <script src="research.js"></script>
   <script src="sources.js"></script>
   <script src="library.js"></script>
+  <script src="theme.js"></script>
   <script src="backup.js"></script>
   <script src="sidepanel.js"></script>
 </body>

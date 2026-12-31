@@ -302,6 +302,11 @@
         overflow-wrap: anywhere;
         animation: appear 160ms ease-out;
       }
+      .bubble.themed {
+        background: linear-gradient(115deg, color-mix(in srgb, var(--tint) 22%, transparent), transparent),
+          color-mix(in srgb, var(--tint) 10%, #090a0e);
+      }
+      .themed .icon { color: color-mix(in srgb, var(--tint) 30%, white); }
       .icon {
         flex: none;
         display: grid;
@@ -319,7 +324,7 @@
         content: "";
         width: 13px;
         height: 13px;
-        border: 2px solid #addfff40;
+        border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
         border-top-color: currentColor;
         border-radius: 50%;
         animation: spin 800ms linear infinite;
@@ -344,6 +349,12 @@
     root.adoptedStyleSheets = [sheet];
     const bubble = document.createElement('div');
     bubble.className = 'bubble ' + type;
+    chrome.storage.local.get('themeColor').then(({ themeColor }) => {
+      if (/^#[0-9a-f]{6}$/i.test(themeColor)) {
+        bubble.style.setProperty('--tint', themeColor);
+        bubble.classList.add('themed');
+      }
+    }).catch(() => {}); // Keep the default palette if storage is unavailable.
     const icon = document.createElement('span');
     icon.className = 'icon';
     icon.setAttribute('aria-hidden', 'true');
